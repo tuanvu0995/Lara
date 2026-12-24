@@ -83,8 +83,8 @@ impl Chrome<'_> {
             painter.fill(whole, fill);
             painter.fill(
                 Rect {
-                    x: whole.x + whole.w - 1,
-                    w: 1,
+                    x: whole.x + whole.w - theme::METRICS.border,
+                    w: theme::METRICS.border,
                     ..whole
                 },
                 t.line,
@@ -92,6 +92,8 @@ impl Chrome<'_> {
             if active {
                 painter.fill(
                     Rect {
+                        // Up to the divider, which keeps its color.
+                        w: whole.w - theme::METRICS.border,
                         h: theme::TAB_MARK,
                         ..whole
                     },

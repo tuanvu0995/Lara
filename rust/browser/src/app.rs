@@ -582,11 +582,8 @@ impl<W: Window> App<W> {
         chrome.draw_over_page(&mut painter, cover, progress, link);
         self.window.present(&self.canvas, width, height);
 
-        let title = if title.is_empty() {
-            "Browser".to_owned()
-        } else {
-            format!("{title} - Browser")
-        };
+        // The page's title alone; the program's name only while there is none yet.
+        let title = if title.is_empty() { "Browser".to_owned() } else { title };
         if title != self.title {
             self.window.set_title(&title);
             self.title = title;
