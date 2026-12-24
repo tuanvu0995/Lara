@@ -300,10 +300,7 @@ impl hub_client::Stub for State {
         Ok(())
     }
 
-    fn app_set_clipboard_text(
-        &mut self,
-        message: from_hub::AppSetClipboardText,
-    ) -> Result<(), Misbehavior> {
+    fn app_set_clipboard_text(&mut self, message: from_hub::AppSetClipboardText) -> Result<(), Misbehavior> {
         if message.r#type == WebView_Application_ClipboardType::Text {
             let text = String::from_utf8_lossy(message.text.as_bytes()).into_owned();
             self.events.push(HubEvent::SetClipboard(text));

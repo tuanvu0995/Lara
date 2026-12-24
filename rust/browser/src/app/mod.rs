@@ -22,8 +22,11 @@ use crate::theme::{METRICS, Theme};
 mod clipboard;
 mod downloads;
 mod menus;
+mod settings;
 
 use browser_core::menu::Menu;
+use browser_core::search;
+use browser_core::settings::Settings;
 use clipboard::{Edit, Reader};
 
 type Error = Box<dyn std::error::Error>;
@@ -33,6 +36,8 @@ struct Tab {
     view: u64,
     /// Something was loaded into it.
     used: bool,
+    /// It shows the browser's settings in place of a page.
+    settings: bool,
     /// When the load that is running, or the last one, began.
     load_started: Option<Instant>,
     /// The URL that failed and why, once it has been found out.
@@ -57,6 +62,10 @@ pub struct App<W: Window> {
     clipboard_readers: Vec<Reader>,
     menu: Option<Menu>,
     downloads: downloads::Downloads,
+    settings: Settings,
+    store: settings::Store,
+    /// The list of tabs as it was last written.
+    saved_tabs: String,
     /// Where the pointer was last.
     pointer: (i32, i32),
     click_count: i32,
@@ -69,6 +78,13 @@ pub struct App<W: Window> {
 impl<W: Window> App<W> {
     pub fn new(window: W, hub: Hub, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
         let (width, height) = window.size();
+        let store = settings::Store::open();
+        let settings = store.settings();
+        let reopened = if urls.is_empty() && settings.reopen {
+            store.tabs()
+        } else {
+            Vec::new()
+        };
         let mut app = Self {
             window,
             hub,
@@ -85,6 +101,9 @@ impl<W: Window> App<W> {
             clipboard_readers: Vec::new(),
             menu: None,
             downloads: downloads::Downloads::default(),
+            settings,
+            store,
+            saved_tabs: String::new(),
             pointer: (0, 0),
             click_count: 1,
             focused: true,
@@ -97,7 +116,11 @@ impl<W: Window> App<W> {
             app.new_tab()?;
             app.load(&url)?;
         }
-        if urls.is_empty() {
+        for url in &reopened {
+            app.new_tab()?;
+            app.load(url)?;
+        }
+        if urls.is_empty() && reopened.is_empty() {
             app.new_tab()?;
         }
         Ok(app)
@@ -122,6 +145,7 @@ impl<W: Window> App<W> {
                 break;
             }
             if self.dirty {
+                self.save_tabs();
                 self.draw();
                 self.dirty = false;
                 // Drawing may have read events into the window system's queue, where poll cannot see them.
@@ -214,6 +238,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         tab.used = true;
+        tab.settings = false;
         // Asked for again: what was found out about an earlier try no longer holds.
         tab.failed = None;
         tab.load_started = Some(Instant::now());
@@ -266,6 +291,9 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         let (view, used) = (tab.view, tab.used);
+        if tab.settings {
+            return Ok(());
+        }
         if self.hub.view(view).is_some_and(|state| !state.is_loading) {
             tab.failed = None;
             tab.load_started = Some(Instant::now());
@@ -293,6 +321,7 @@ impl<W: Window> App<W> {
 
     fn cover(&self) -> PageCover {
         match self.tabs.active() {
+            Some(tab) if tab.settings => PageCover::Settings,
             Some(tab) if !tab.used => PageCover::Empty,
             Some(tab) => match self.hub.view(tab.view) {
                 Some(view) if view.crashed => PageCover::Stopped,
@@ -413,7 +442,8 @@ impl<W: Window> App<W> {
         let target = self.layout.hit(x, y);
         let mut hover = target;
         let cover = self.cover();
-        if !matches!(cover, PageCover::None | PageCover::Empty) && target == Target::Page {
+        let has_button = !matches!(cover, PageCover::None | PageCover::Empty | PageCover::Settings);
+        if has_button && target == Target::Page {
             let on_button = chrome::message_button(self.layout.page, cover).contains(x, y);
             hover = if on_button { Target::Page } else { Target::Nothing };
         }
@@ -468,6 +498,11 @@ impl<W: Window> App<W> {
                     self.send_pointer(Pointing::MouseDown, x, y, Some(button), modifiers, (0, 0))?;
                 }
                 PageCover::Empty => {}
+                PageCover::Settings => {
+                    if button == Button::Left {
+                        self.settings_press(x, y);
+                    }
+                }
                 cover => {
                     if button == Button::Left
                         && chrome::message_button(self.layout.page, cover).contains(x, y)
@@ -525,7 +560,11 @@ impl<W: Window> App<W> {
             Some(view) if self.cover() == PageCover::None => {
                 input::key(&self.hub, view, key, pressed, modifiers)
             }
-            Some(_) if pressed && key == Key::Enter && self.cover() != PageCover::Empty => {
+            Some(_)
+                if pressed
+                    && key == Key::Enter
+                    && !matches!(self.cover(), PageCover::Empty | PageCover::Settings) =>
+            {
                 self.press_message_button()
             }
             _ => Ok(()),
@@ -556,7 +595,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         self.dirty = true;
-        match address::to_url(&line.text()) {
+        match search::destination(&line.text(), self.settings.search) {
             Some(url) => self.load(&url),
             None => {
                 self.invalid_address = !line.is_empty();
@@ -692,6 +731,7 @@ impl<W: Window> App<W> {
             .map(|tab| {
                 let state = self.hub.view(tab.view);
                 let title = match state {
+                    _ if tab.settings => "Settings",
                     _ if !tab.used => "New tab",
                     Some(state) if address::failure(&state.title).is_some() => {
                         address::show(&state.url, "").host
@@ -702,11 +742,12 @@ impl<W: Window> App<W> {
                 };
                 TabLabel {
                     title,
-                    loading: state.is_some_and(|state| state.is_loading),
+                    loading: !tab.settings && state.is_some_and(|state| state.is_loading),
+                    settings: tab.settings,
                 }
             })
             .collect();
-        let used = self.tabs.active().is_some_and(|tab| tab.used);
+        let used = self.tabs.active().is_some_and(|tab| tab.used && !tab.settings);
         let title = tabs
             .get(self.tabs.active_index())
             .map_or("", |tab| tab.title)
@@ -725,9 +766,10 @@ impl<W: Window> App<W> {
             invalid_address: self.invalid_address,
             menu_open: self.downloads.open || self.main_menu_open(),
             downloading: self.downloads.jobs.running_percent(),
+            settings: self.settings,
         };
         let progress = view
-            .filter(|view| view.is_loading)
+            .filter(|view| view.is_loading && cover != PageCover::Settings)
             .map_or(0, |view| view.step.percent());
         let link = view
             .and_then(|view| view.hovered_link.as_deref())
@@ -739,12 +781,22 @@ impl<W: Window> App<W> {
             popup::draw_menu(&mut painter, self.theme, menu);
         }
         if let Some(list) = list {
-            popup::draw_downloads(&mut painter, self.theme, &list, &self.downloads.jobs, self.pointer);
+            popup::draw_downloads(
+                &mut painter,
+                self.theme,
+                &list,
+                &self.downloads.jobs,
+                self.pointer,
+            );
         }
         self.window.present(&self.canvas, width, height);
 
         // The page's title alone; the program's name only while there is none yet.
-        let title = if title.is_empty() { "Browser".to_owned() } else { title };
+        let title = if title.is_empty() {
+            "Browser".to_owned()
+        } else {
+            title
+        };
         if title != self.title {
             self.window.set_title(&title);
             self.title = title;

@@ -3,6 +3,7 @@
 
 use crate::address;
 use crate::layout::Rect;
+use crate::search::Engine;
 
 pub const WIDTH: i32 = 184;
 pub const ROW_H: i32 = 22;
@@ -26,6 +27,8 @@ pub enum Command {
     PasteAndOpen,
     NewTab,
     Downloads,
+    Settings,
+    Search(Engine),
     OpenInNewTab(String),
     /// Downloads what is at the address.
     Save(String),
@@ -113,7 +116,17 @@ pub fn main() -> Vec<Row> {
         item("New tab", "Ctrl+T", Command::NewTab),
         Row::Separator,
         item("Downloads", "Ctrl+J", Command::Downloads),
+        Row::Separator,
+        item("Settings", "", Command::Settings),
     ]
+}
+
+/// The choices of the search engine's drop-down.
+pub fn engines() -> Vec<Row> {
+    Engine::ALL
+        .into_iter()
+        .map(|engine| item(engine.name(), "", Command::Search(engine)))
+        .collect()
 }
 
 /// Text that is selected in a page and cannot be edited.
@@ -237,7 +250,9 @@ impl Menu {
     /// Moves the highlight to the next row that can be chosen, down or up, around the ends.
     pub fn step(&mut self, down: bool) {
         let count = self.rows.len();
-        let mut index = self.highlight.unwrap_or(if down { count.saturating_sub(1) } else { 0 });
+        let mut index = self
+            .highlight
+            .unwrap_or(if down { count.saturating_sub(1) } else { 0 });
         for _ in 0..count {
             index = if down {
                 (index + 1) % count
@@ -278,7 +293,10 @@ mod tests {
 
     #[test]
     fn a_link_the_browser_must_not_open_can_only_be_copied() {
-        assert_eq!(labels(&link("https://a.example/")), ["Open in new tab", "Copy link", "Save link as..."]);
+        assert_eq!(
+            labels(&link("https://a.example/")),
+            ["Open in new tab", "Copy link", "Save link as..."]
+        );
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());
     }
@@ -286,7 +304,10 @@ mod tests {
     #[test]
     fn stands_inside_the_window() {
         let menu = Menu::at(page(true, true), 10, 20, 700, 400);
-        assert_eq!((menu.area.x, menu.area.y, menu.area.w, menu.area.h), (10, 20, 184, 107));
+        assert_eq!(
+            (menu.area.x, menu.area.y, menu.area.w, menu.area.h),
+            (10, 20, 184, 107)
+        );
         let corner = Menu::at(page(true, true), 690, 390, 700, 400);
         assert_eq!((corner.area.x, corner.area.y), (506, 283));
     }

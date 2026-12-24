@@ -265,10 +265,7 @@ impl Decode for Web_Clipboard_SystemClipboardItem {
                 return Err(DecodeError::InvalidValue("a file on the clipboard"));
             }
             let data = ByteString::decode(decoder)?;
-            representations.push((
-                String::from_utf8_lossy(name.as_bytes()).into_owned(),
-                data.0,
-            ));
+            representations.push((String::from_utf8_lossy(name.as_bytes()).into_owned(), data.0));
         }
         Ok(Self(representations))
     }

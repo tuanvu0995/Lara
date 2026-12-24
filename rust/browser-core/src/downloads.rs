@@ -279,9 +279,18 @@ mod tests {
     #[test]
     fn a_hidden_name_is_not_kept() {
         let first_two = |name| visible_names(name).map(|names| names.take(2).collect::<Vec<_>>());
-        assert_eq!(first_two(".bashrc"), Some(vec!["bashrc".into(), "bashrc (1)".into()]));
-        assert_eq!(first_two(".. .a.txt"), Some(vec!["a.txt".into(), "a (1).txt".into()]));
-        assert_eq!(first_two("...").map(|names| names[0].clone()), Some("download".into()));
+        assert_eq!(
+            first_two(".bashrc"),
+            Some(vec!["bashrc".into(), "bashrc (1)".into()])
+        );
+        assert_eq!(
+            first_two(".. .a.txt"),
+            Some(vec!["a.txt".into(), "a (1).txt".into()])
+        );
+        assert_eq!(
+            first_two("...").map(|names| names[0].clone()),
+            Some("download".into())
+        );
         assert_eq!(first_two("a.txt"), None);
     }
 
@@ -290,7 +299,10 @@ mod tests {
         let running = job(1, Status::Running);
         assert_eq!(running.detail(), ("1.2G of 2.9G".into(), "1 min 42 s".into()));
         assert_eq!(running.percent(), Some(41));
-        assert_eq!((size(512), size(70_000), size(2_517_000)), ("512B".into(), "68K".into(), "2.4M".into()));
+        assert_eq!(
+            (size(512), size(70_000), size(2_517_000)),
+            ("512B".into(), "68K".into(), "2.4M".into())
+        );
     }
 
     #[test]
@@ -315,11 +327,19 @@ mod tests {
 
     #[test]
     fn lists_what_fits_under_the_button() {
-        let jobs = [job(1, Status::Running), job(2, Status::Done), job(3, Status::Failed)];
+        let jobs = [
+            job(1, Status::Running),
+            job(2, Status::Done),
+            job(3, Status::Failed),
+        ];
         let shown = list(jobs.iter(), 710, 48, 400);
         assert_eq!((shown.area.x, shown.area.y, shown.area.w), (390, 48, 320));
         assert_eq!(shown.area.h, 60 + 53 + 53 + 2);
-        assert_eq!(shown.entries[1].button, Rect::default(), "a done job has no button");
+        assert_eq!(
+            shown.entries[1].button,
+            Rect::default(),
+            "a done job has no button"
+        );
         assert!(shown.entries[2].button.w > 0);
         assert_eq!(list(jobs.iter(), 710, 48, 170).entries.len(), 2);
         assert_eq!(list(std::iter::empty(), 710, 48, 400).area.h, 34);

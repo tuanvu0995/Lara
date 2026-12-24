@@ -10,6 +10,8 @@ pub mod line_edit;
 pub mod load_error;
 pub mod menu;
 pub mod progress;
+pub mod search;
+pub mod settings;
 pub mod tabs;
 pub mod text;
 pub mod version;

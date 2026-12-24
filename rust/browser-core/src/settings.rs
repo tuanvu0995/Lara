@@ -1,0 +1,141 @@
+//! The browser's own settings: the text of their file, and where the rows of the Settings tab are.
+
+use crate::layout::Rect;
+use crate::search::Engine;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub search: Engine,
+    /// Open the tabs of the last run at start.
+    pub reopen: bool,
+}
+
+impl Settings {
+    /// Reads `name = value` lines. What is missing or not understood keeps its default.
+    pub fn parse(text: &str) -> Self {
+        let mut settings = Self::default();
+        for line in text.lines() {
+            let Some((name, value)) = line.split_once('=') else {
+                continue;
+            };
+            match (name.trim(), value.trim()) {
+                ("search", value) => {
+                    if let Some(engine) = Engine::ALL
+                        .into_iter()
+                        .find(|engine| engine.name().eq_ignore_ascii_case(value))
+                    {
+                        settings.search = engine;
+                    }
+                }
+                ("reopen", value) => settings.reopen = value == "on",
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    pub fn to_text(self) -> String {
+        let reopen = if self.reopen { "on" } else { "off" };
+        format!("search = {}\nreopen = {reopen}\n", self.search.name())
+    }
+}
+
+const INSET: i32 = 8;
+/// The panel's name sits on the top line of its box.
+const LEGEND_H: i32 = 18;
+const ROWS_TOP: i32 = 10;
+const ROW_H: i32 = 24;
+const ROWS_BOTTOM: i32 = 6;
+const CHOICE_W: i32 = 168;
+const CHOICE_H: i32 = 20;
+const SWITCH_W: i32 = 30;
+const SWITCH_H: i32 = 16;
+
+/// The one panel of the Settings tab, "General".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub legend: Rect,
+    pub frame: Rect,
+    pub search_row: Rect,
+    /// The drop-down of the search engine.
+    pub search: Rect,
+    pub reopen_row: Rect,
+    /// The switch that reopens the tabs.
+    pub reopen: Rect,
+}
+
+impl Panel {
+    pub fn new(page: Rect) -> Self {
+        let (x, w) = (page.x + INSET, (page.w - 2 * INSET).max(0));
+        let legend = Rect {
+            x: x + INSET,
+            y: page.y + INSET + 2,
+            w: (w - 2 * INSET).max(0),
+            h: LEGEND_H,
+        };
+        let frame = Rect {
+            x,
+            y: legend.y + LEGEND_H / 2,
+            w,
+            h: ROWS_TOP + 2 * ROW_H + ROWS_BOTTOM,
+        };
+        let row = |index: i32| Rect {
+            x: x + INSET + 1,
+            y: frame.y + ROWS_TOP + index * ROW_H,
+            w: (w - 2 * (INSET + 1)).max(0),
+            h: ROW_H,
+        };
+        let at_end = |row: Rect, width: i32, height: i32| Rect {
+            x: row.x + row.w - width,
+            y: row.y + (row.h - height) / 2,
+            w: width,
+            h: height,
+        };
+        Self {
+            legend,
+            frame,
+            search_row: row(0),
+            search: at_end(row(0), CHOICE_W, CHOICE_H),
+            reopen_row: row(1),
+            reopen: at_end(row(1), SWITCH_W, SWITCH_H),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Panel, Settings};
+    use crate::layout::Rect;
+    use crate::search::Engine;
+
+    #[test]
+    fn reads_what_it_writes_and_survives_the_rest() {
+        let chosen = Settings {
+            search: Engine::Google,
+            reopen: true,
+        };
+        assert_eq!(Settings::parse(&chosen.to_text()), chosen);
+        assert_eq!(Settings::parse(""), Settings::default());
+        assert_eq!(
+            Settings::parse("search=google\nreopen\ncolor = red"),
+            Settings {
+                search: Engine::Google,
+                reopen: false
+            }
+        );
+        assert_eq!(Settings::parse("search = Other").search, Engine::DuckDuckGo);
+    }
+
+    #[test]
+    fn controls_stand_at_the_end_of_their_rows() {
+        let panel = Panel::new(Rect {
+            x: 0,
+            y: 52,
+            w: 718,
+            h: 381,
+        });
+        assert_eq!(panel.search.x + panel.search.w, 701);
+        assert_eq!(panel.reopen.y, panel.search.y + 26);
+        assert!(panel.frame.y + panel.frame.h > panel.reopen_row.y + panel.reopen_row.h);
+    }
+}

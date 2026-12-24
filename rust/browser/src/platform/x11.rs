@@ -406,7 +406,16 @@ impl X11Window {
             } else if request.target == self.atoms.utf8 || request.target == STRING {
                 let (data, length) = (self.owned.as_ptr(), self.owned.len() as c_int);
                 let kind = request.target;
-                XChangeProperty(self.display, request.requestor, property, kind, 8, 0, data, length);
+                XChangeProperty(
+                    self.display,
+                    request.requestor,
+                    property,
+                    kind,
+                    8,
+                    0,
+                    data,
+                    length,
+                );
                 true
             } else {
                 false
@@ -611,7 +620,14 @@ impl Window for X11Window {
         let atoms = &self.atoms;
         // SAFETY: A live display and window. Without an owner the server answers with no property.
         unsafe {
-            XConvertSelection(self.display, atoms.clipboard, atoms.utf8, atoms.property, self.window, 0);
+            XConvertSelection(
+                self.display,
+                atoms.clipboard,
+                atoms.utf8,
+                atoms.property,
+                self.window,
+                0,
+            );
             XFlush(self.display);
         }
     }

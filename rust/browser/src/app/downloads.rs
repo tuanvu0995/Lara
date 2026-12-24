@@ -78,8 +78,12 @@ impl<W: Window> App<W> {
             .find(|(entry, _)| entry.button.contains(x, y))
             .and_then(|(_, job)| Some((job.id, job.action()?)));
         match pressed {
-            Some((id, Action::Stop)) if button == Button::Left => self.hub.send(to_hub::CancelDownload { id }),
-            Some((id, Action::Retry)) if button == Button::Left => self.hub.send(to_hub::RetryDownload { id }),
+            Some((id, Action::Stop)) if button == Button::Left => {
+                self.hub.send(to_hub::CancelDownload { id })
+            }
+            Some((id, Action::Retry)) if button == Button::Left => {
+                self.hub.send(to_hub::RetryDownload { id })
+            }
             _ => Ok(()),
         }
     }

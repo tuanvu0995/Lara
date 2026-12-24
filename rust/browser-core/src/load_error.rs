@@ -22,9 +22,7 @@ pub enum Lookup {
 pub enum Reason {
     NotFound,
     NoNetwork,
-    NoAnswer {
-        slow: bool,
-    },
+    NoAnswer { slow: bool },
 }
 
 /// Whether `host` is this machine, which needs neither a network nor a resolver.
@@ -39,7 +37,9 @@ fn address(host: &str) -> Option<IpAddr> {
 /// The reason for a failure of `host` after `elapsed`. `has_route` says whether the machine has a way to
 /// other networks; `lookup` is only called for a name.
 pub fn reason(host: &str, elapsed: Duration, has_route: bool, lookup: impl FnOnce() -> Lookup) -> Reason {
-    let no_answer = Reason::NoAnswer { slow: elapsed >= SLOW };
+    let no_answer = Reason::NoAnswer {
+        slow: elapsed >= SLOW,
+    };
     if is_local(host) {
         return no_answer;
     }
@@ -91,11 +91,17 @@ mod tests {
             assert_eq!(reason(host, QUICK, false, || unreachable!()), FAST_FAILURE);
         }
         assert_eq!(reason("10.0.2.9", QUICK, true, || unreachable!()), FAST_FAILURE);
-        assert_eq!(reason("10.0.2.9", QUICK, false, || unreachable!()), Reason::NoNetwork);
+        assert_eq!(
+            reason("10.0.2.9", QUICK, false, || unreachable!()),
+            Reason::NoNetwork
+        );
     }
 
     #[test]
     fn names_the_host_in_the_line() {
-        assert_eq!(message(Some(Reason::NotFound), "gardn.example").1, "No site at gardn.example");
+        assert_eq!(
+            message(Some(Reason::NotFound), "gardn.example").1,
+            "No site at gardn.example"
+        );
     }
 }

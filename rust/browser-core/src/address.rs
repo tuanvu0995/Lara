@@ -1,5 +1,5 @@
-//! Turns what is typed in the address bar into a URL. There is no search engine: text that is not an
-//! address is refused, so nothing typed here is sent anywhere by guessing.
+//! Tells an address from other text and turns it into a URL. What else the address field does with a text,
+//! search included, is in `search.rs`.
 
 /// Schemes that are loaded as typed. Anything else is refused (`javascript:` in particular).
 const SCHEMES: [&str; 5] = ["http://", "https://", "file://", "about:", "data:"];

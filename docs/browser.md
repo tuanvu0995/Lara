@@ -17,8 +17,8 @@ browser  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers,
 
 | Path | Content |
 |---|---|
-| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, the downloads list, load errors, the hub's release check |
-| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`), the menus (`menus.rs`) and the downloads (`downloads.rs`) |
+| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, the downloads list, search, settings, load errors, the hub's release check |
+| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`), the menus (`menus.rs`), the downloads (`downloads.rs`) and the settings (`settings.rs`) |
 | `rust/browser/src/chrome.rs` | draws the tab strip, the toolbar and the views that stand in place of a page |
 | `rust/browser/src/popup.rs` | draws what floats over the window: the menus and the downloads list |
 | `rust/browser/src/gfx.rs`, `theme.rs` | the system's drawing library (`gui/gfx.c`, `gui/icons12.c`) and design tokens (`theme_tokens.rs`) |
@@ -81,11 +81,21 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
   96 px, and only it keeps its close button), then the strip scrolls. A middle click closes a tab; the wheel
   over the strip changes tab. Pages that ask for a new tab get one. Closing the last tab closes the window.
 - **Toolbar**: back, forward, reload (stop while loading), the address and the menu button (New tab,
-  Downloads). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
+  Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
-  `http` and for a refused certificate. One click selects the whole address. Only addresses are accepted
-  (`https://` is added to a host name, `http://` to `localhost` and to numbers); there is **no search**.
+  `http` and for a refused certificate. One click selects the whole address.
+- **Address or search** (`browser_core::search`, in this order):
+  1. a text that begins with `?` is searched for, without the `?`;
+  2. an address is opened: one with `http://`, `https://`, `file://`, `about:` or `data:`; `localhost` or an
+     IPv4 number (`http://` is added); a name with a dot whose last part is not a number (`https://` is added);
+  3. what must not leave the machine is refused ("Not an address"): a text that begins with `javascript:`,
+     `vbscript:`, `data:`, `file:`, `about:` or `mailto:`, a path (`/`, `~`), one word with another `://` or
+     a leading `[`, and `user:password@host`;
+  4. everything else is searched for, up to 2000 characters, as `q=` of the chosen engine's search page,
+     form-encoded. Nothing is sent while typing: there are no suggestions.
+
+  An address typed wrongly therefore becomes a search, as in other browsers.
 - **Loading**: a clock on the tab and a 2 px line over the top of the page. The line stands for steps that
   happened: asked for (10 %), the engine began (30 %), an answer arrived (60 %), the new page painted (85 %).
   It never moves on a timer. The old page stays until the new one paints.
@@ -120,6 +130,23 @@ engine keeps a leading dot, so the browser renames a finished hidden file (`../.
 `bashrc`), again never over another file. The list holds the
 downloads of this run; those that do not fit the window are not shown; closing the window ends the running
 ones. Not there: "Show in Files" (there is no file manager to call on Linux), pausing, clearing the list.
+
+**Settings** (a tab, from the menu button). One panel, "General":
+
+| Row | Effect |
+|---|---|
+| Search engine | DuckDuckGo (default) or Google |
+| Reopen tabs at start | off by default; when on, the addresses of the open pages are kept and opened at the next start without addresses |
+
+The drawn "Downloads" panel (Save to, Ask for each file) and "Privacy" panel (Clear history and cookies) are
+left out: nothing of them works yet. There is one place to save to, there is no file dialog, and the hub has
+no message that clears its data.
+
+The browser keeps two files in `$XDG_CONFIG_HOME/senos-browser` (or `~/.config/senos-browser`), readable by
+their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen = on|off`, one per line) and, while
+reopening is on, `tabs` (one address per line). Turning it off deletes `tabs`. History and cookies are the
+engine's, in its own profile. A SenOS settings screen that sets the search engine would write the `search`
+line.
 
 **Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
 press outside only closes). A row is there only when what it does works.
@@ -184,7 +211,8 @@ adds width x height x 4 bytes). The stripped binary is 0.9 MB. With a page that 
 
 ## Not done
 
-- Search, history list, bookmarks, find in page, zoom, settings, private tabs, favicons.
+- Search suggestions, history list, bookmarks, find in page, zoom, private tabs, favicons, clearing history
+  and cookies.
 - Pictures and other data on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
   focus ring traversal with Tab in the chrome.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.

@@ -4,6 +4,7 @@ use browser_core::address::{self, Security};
 use browser_core::layout::{Layout, Rect, Target};
 use browser_core::line_edit::LineEdit;
 use browser_core::load_error::{self, Reason};
+use browser_core::settings::{Panel, Settings};
 use browser_core::text::fit;
 
 use crate::gfx::{self, BODY, BOLD, Painter, SMALL};
@@ -13,6 +14,7 @@ use crate::theme::{self, Theme};
 pub struct TabLabel<'a> {
     pub title: &'a str,
     pub loading: bool,
+    pub settings: bool,
 }
 
 /// What covers the page area.
@@ -22,6 +24,8 @@ pub enum PageCover {
     None,
     /// A tab with nothing loaded.
     Empty,
+    /// The Settings tab.
+    Settings,
     /// The page's process ended.
     Stopped,
     /// The site could not be reached; the reason, once it is known.
@@ -49,6 +53,7 @@ pub struct Chrome<'a> {
     pub menu_open: bool,
     /// How far the running downloads are, in percent.
     pub downloading: Option<i32>,
+    pub settings: Settings,
 }
 
 /// The message under a field that does not hold an address.
@@ -110,7 +115,12 @@ impl Chrome<'_> {
                 w: 10,
                 ..whole
             };
-            painter.icon(if label.loading { "clock" } else { "globe" }, icon, color);
+            let mark = match (label.settings, label.loading) {
+                (true, _) => "quick",
+                (false, true) => "clock",
+                (false, false) => "globe",
+            };
+            painter.icon(mark, icon, color);
             let text_x = icon.x + icon.w + theme::SP3;
             let end = if tab.close.w > 0 {
                 tab.close.x
@@ -219,6 +229,7 @@ impl Chrome<'_> {
         let right = inner.x + inner.w;
         painter.clip(inner);
         let advance = gfx::advance(SMALL);
+        let settings = self.tabs.get(self.active).is_some_and(|tab| tab.settings);
         match self.editing {
             Some(line) => {
                 let cells = ((right - x).max(0) / advance) as usize;
@@ -251,6 +262,9 @@ impl Chrome<'_> {
                         t.text,
                     );
                 }
+            }
+            None if settings => {
+                painter.text(SMALL, x, field.y, field.h, "Settings", t.text);
             }
             None if !self.url.is_empty() => {
                 let shown = address::show(self.url, self.title);
@@ -290,6 +304,7 @@ impl Chrome<'_> {
                 painter.fill(page, t.bg);
                 painter.large_icon("logo", page, t.line);
             }
+            PageCover::Settings => self.draw_settings(painter),
             PageCover::Stopped => {
                 self.draw_message(painter, "This page stopped", "Reload it to continue", cover)
             }
@@ -356,6 +371,61 @@ impl Chrome<'_> {
                 t.text_red,
             );
         }
+    }
+
+    /// The Settings tab: one panel of two rows.
+    fn draw_settings(&self, painter: &mut Painter<'_>) {
+        let (t, page) = (self.theme, self.layout.page);
+        let panel = Panel::new(page);
+        painter.fill(page, t.bg);
+        painter.ring(panel.frame, 0, theme::METRICS.border, t.line);
+        let name = "General";
+        let width = name.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP2;
+        let legend = Rect {
+            w: width,
+            ..panel.legend
+        };
+        painter.fill(legend, t.bg);
+        painter.text(
+            SMALL,
+            legend.x + theme::SP2,
+            legend.y,
+            legend.h,
+            name,
+            theme::TEAL,
+        );
+        let row = panel.search_row;
+        painter.text(BODY, row.x, row.y, row.h, "Search engine", t.text);
+        let choice = panel.search;
+        painter.boxed(choice, theme::RADIUS, t.surface, t.line);
+        let inner = address_text_area(choice);
+        let engine = self.settings.search.name();
+        painter.text(SMALL, inner.x, inner.y, inner.h, engine, t.text);
+        let arrow = inner.x + inner.w - gfx::advance(SMALL);
+        painter.text(SMALL, arrow, inner.y, inner.h, "v", t.dim);
+        let row = panel.reopen_row;
+        painter.text(BODY, row.x, row.y, row.h, "Reopen tabs at start", t.text);
+        let switch = panel.reopen;
+        let on = self.settings.reopen;
+        let (fill, border) = if on {
+            (theme::PINK, theme::PINK)
+        } else {
+            (t.surface, t.line)
+        };
+        painter.boxed(switch, switch.h / 2, fill, border);
+        let size = switch.h - 2 * theme::METRICS.border;
+        let knob = Rect {
+            x: if on {
+                switch.x + switch.w - theme::METRICS.border - size
+            } else {
+                switch.x + theme::METRICS.border
+            },
+            y: switch.y + theme::METRICS.border,
+            w: size,
+            h: size,
+        };
+        let color = if on { t.on_accent } else { t.dim };
+        painter.boxed(knob, size / 2, color, color);
     }
 
     fn host(&self) -> &str {

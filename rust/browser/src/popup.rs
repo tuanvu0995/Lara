@@ -90,7 +90,10 @@ pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &
             t.dim
         };
         let right_w = right.chars().count() as i32 * advance;
-        let left = fit(&left, ((detail.w - right_w - theme::SP4).max(0) / advance) as usize);
+        let left = fit(
+            &left,
+            ((detail.w - right_w - theme::SP4).max(0) / advance) as usize,
+        );
         painter.text(SMALL, detail.x, detail.y, detail.h, &left, color);
         let right_x = detail.x + detail.w - right_w;
         painter.text(SMALL, right_x, detail.y, detail.h, &right, color);

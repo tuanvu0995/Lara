@@ -60,10 +60,7 @@ impl<W: Window> App<W> {
         if self.editing.is_none() {
             self.edit_address()?;
         }
-        let selected = self
-            .editing
-            .as_ref()
-            .is_some_and(|line| line.all_selected());
+        let selected = self.editing.as_ref().is_some_and(|line| line.all_selected());
         self.open_menu(menu::address_field(selected), x, y);
         Ok(())
     }
@@ -144,6 +141,8 @@ impl<W: Window> App<W> {
             }
             Command::NewTab => self.new_tab()?,
             Command::Downloads => self.toggle_downloads(),
+            Command::Settings => self.open_settings()?,
+            Command::Search(engine) => self.set_search(engine),
             Command::Save(url) => self.save(url)?,
             Command::OpenInNewTab(url) => {
                 self.new_tab()?;
