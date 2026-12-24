@@ -1,6 +1,9 @@
-//! The window that the browser lives in. This is all it asks of a window system, so that a SenOS window
-//! (the display server's surfaces and events) can take the place of the X11 one.
+//! The window that the browser lives in. This is all it asks of a window system: X11, or with the `senos`
+//! feature a window of the SenOS display server.
 
+#[cfg(feature = "senos")]
+pub mod senos;
+#[cfg(not(feature = "senos"))]
 pub mod x11;
 
 use browser_core::event::Event;

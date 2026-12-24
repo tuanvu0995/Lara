@@ -22,9 +22,14 @@ pub struct Store(Option<PathBuf>);
 impl Store {
     pub fn open() -> Self {
         let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-        let config = set("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| set("HOME").map(|home| Path::new(&home).join(".config")));
+        // On SenOS an app that is not part of the system may write only its own data folder.
+        let config = if cfg!(feature = "senos") {
+            set("C3_APPDATA").map(PathBuf::from)
+        } else {
+            set("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .or_else(|| set("HOME").map(|home| Path::new(&home).join(".config")))
+        };
         Self(
             config
                 .filter(|path| path.is_absolute())

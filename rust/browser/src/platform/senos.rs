@@ -1,0 +1,362 @@
+//! A window of the SenOS display server, through the system calls behind include/win.h. The program is an
+//! ordinary static Linux program, so it has no C library of SenOS and makes the calls itself
+//! (include/c3os_syscall.h, docs/syscall-design.md).
+
+use std::collections::VecDeque;
+use std::ffi::{CString, c_long};
+use std::time::Instant;
+
+use browser_core::event::{Button, Event, Key, Modifiers};
+
+use super::Window;
+
+// System call numbers (include/c3os_syscall.h).
+const WIN_FD: c_long = 0x100A;
+const WIN_CREATE: c_long = 0x1010;
+const WIN_WAIT: c_long = 0x1013;
+const WIN_SET_TITLE: c_long = 0x1014;
+const CLIP_SET: c_long = 0x1016;
+const CLIP_GET: c_long = 0x1017;
+const WIN_SURFACE: c_long = 0x1018;
+const WIN_CTL: c_long = 0x1019;
+const SETTING_GET_INT: c_long = 0x1020;
+
+// Operations of WIN_CTL.
+const CTL_RESIZABLE: c_long = 1;
+const CTL_MIN_SIZE: c_long = 10;
+const CTL_PRESENT_RECT: c_long = 11;
+
+// enum win_event_type, the modifier bits and enum win_key (include/win.h).
+const EV_CHAR: u8 = 1;
+const EV_KEY: u8 = 2;
+const EV_MOUSE_MOVE: u8 = 3;
+const EV_MOUSE_DOWN: u8 = 4;
+const EV_MOUSE_UP: u8 = 5;
+const EV_SCROLL: u8 = 6;
+const EV_CLOSE: u8 = 7;
+const EV_FOCUS: u8 = 8;
+const EV_RESIZE: u8 = 10;
+const EV_MOUSE_LEAVE: u8 = 13;
+const MOD_SHIFT: u8 = 1;
+const MOD_CTRL: u8 = 2;
+const MOD_ALT: u8 = 4;
+const WK_FIRST: u32 = 0x100;
+const WK_F1: u32 = 0x120;
+
+/// The most events that one call hands over.
+const BATCH: usize = 32;
+/// The most clipboard text that is taken.
+const CLIPBOARD_MAX: usize = 64 * 1024;
+/// The smallest size the user can drag the window to.
+const MIN_SIZE: (i32, i32) = (320, 200);
+
+/// `struct c3_surface`: the window's pixels, mapped into this process.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Surface {
+    px: u64,
+    w: i32,
+    h: i32,
+    /// In pixels.
+    stride: i32,
+    id: i32,
+}
+
+/// `struct win_event`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct RawEvent {
+    kind: u8,
+    button: u8,
+    mods: u8,
+    down: u8,
+    x: i32,
+    y: i32,
+    key: u32,
+    ch: u32,
+}
+
+/// A system call of SenOS. Negative: `-errno`.
+///
+/// # Safety
+/// The arguments are what the call takes; pointers among them are valid for what it reads and writes.
+unsafe fn call(number: c_long, args: [c_long; 6]) -> c_long {
+    let [a, b, c, d, e, f] = args;
+    // SAFETY: Given by the caller.
+    match unsafe { libc::syscall(number, a, b, c, d, e, f) } {
+        -1 => -c_long::from(std::io::Error::last_os_error().raw_os_error().unwrap_or(1)),
+        result => result,
+    }
+}
+
+/// The system's theme, so that the window looks like the frame around it.
+pub fn system_prefers_dark() -> bool {
+    let mut dark: i32 = 0;
+    // SAFETY: A NUL-terminated key, the default and a place for the value.
+    let status = unsafe {
+        call(
+            SETTING_GET_INT,
+            [
+                c"ui.dark".as_ptr() as c_long,
+                0,
+                (&raw mut dark) as c_long,
+                0,
+                0,
+                0,
+            ],
+        )
+    };
+    status >= 0 && dark != 0
+}
+
+/// Text for the kernel: a NUL would end it early, so it is left out.
+fn c_text(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).expect("no NUL is left")
+}
+
+pub struct SenosWindow {
+    id: c_long,
+    surface: Surface,
+    events_fd: i32,
+    /// Events that were handed over and not yet taken.
+    queue: VecDeque<Event>,
+    received: String,
+    /// Where the pointer was last: a scroll event does not say.
+    pointer: (i32, i32),
+    start: Instant,
+}
+
+impl SenosWindow {
+    pub fn open(title: &str, width: i32, height: i32) -> Result<Self, String> {
+        let title = c_text(title);
+        let mut surface = Surface::default();
+        // SAFETY: A NUL-terminated title and a place for the surface.
+        let id = unsafe {
+            call(
+                WIN_CREATE,
+                [
+                    title.as_ptr() as c_long,
+                    width.into(),
+                    height.into(),
+                    (&raw mut surface) as c_long,
+                    0,
+                    0,
+                ],
+            )
+        };
+        if id < 0 {
+            return Err(format!("cannot open a window (error {})", -id));
+        }
+        // SAFETY: No pointers.
+        let events_fd = unsafe { call(WIN_FD, [0; 6]) };
+        if events_fd < 0 {
+            return Err(format!("cannot wait for the window (error {})", -events_fd));
+        }
+        let window = Self {
+            id,
+            surface,
+            events_fd: events_fd as i32,
+            queue: VecDeque::new(),
+            received: String::new(),
+            pointer: (0, 0),
+            start: Instant::now(),
+        };
+        window.control(CTL_MIN_SIZE, [MIN_SIZE.0.into(), MIN_SIZE.1.into(), 0, 0]);
+        window.control(CTL_RESIZABLE, [0; 4]);
+        Ok(window)
+    }
+
+    fn control(&self, operation: c_long, [a, b, c, d]: [c_long; 4]) {
+        // SAFETY: These operations take numbers only.
+        unsafe { call(WIN_CTL, [self.id, operation, a, b, c, d]) };
+    }
+
+    /// Takes what the display server has queued, without waiting.
+    fn fetch(&mut self) {
+        let mut events = [RawEvent::default(); BATCH];
+        // SAFETY: Room for the number of events given.
+        let count = unsafe {
+            call(
+                WIN_WAIT,
+                [self.id, events.as_mut_ptr() as c_long, BATCH as c_long, 0, 0, 0],
+            )
+        };
+        if count < 0 {
+            // The window is gone.
+            self.queue.push_back(Event::Close);
+            return;
+        }
+        for event in &events[..(count as usize).min(BATCH)] {
+            if let Some(event) = self.translate(*event) {
+                self.queue.push_back(event);
+            }
+        }
+    }
+
+    fn translate(&mut self, raw: RawEvent) -> Option<Event> {
+        let modifiers = Modifiers {
+            shift: raw.mods & MOD_SHIFT != 0,
+            ctrl: raw.mods & MOD_CTRL != 0,
+            alt: raw.mods & MOD_ALT != 0,
+        };
+        let (x, y) = (raw.x, raw.y);
+        if matches!(raw.kind, EV_MOUSE_MOVE | EV_MOUSE_DOWN | EV_MOUSE_UP) {
+            self.pointer = (x, y);
+        }
+        Some(match raw.kind {
+            EV_CHAR => Event::Key {
+                key: Key::Char(char::from_u32(raw.ch)?),
+                pressed: true,
+                modifiers,
+            },
+            EV_KEY => Event::Key {
+                key: key_of(raw.key)?,
+                pressed: raw.down != 0,
+                modifiers,
+            },
+            EV_MOUSE_MOVE => Event::PointerMove { x, y, modifiers },
+            EV_MOUSE_LEAVE => Event::PointerMove {
+                x: -1,
+                y: -1,
+                modifiers,
+            },
+            EV_MOUSE_DOWN | EV_MOUSE_UP => Event::PointerButton {
+                x,
+                y,
+                button: match raw.button {
+                    1 => Button::Left,
+                    2 => Button::Right,
+                    _ => return None,
+                },
+                pressed: raw.kind == EV_MOUSE_DOWN,
+                modifiers,
+                time_ms: self.start.elapsed().as_millis() as u64,
+            },
+            // Lines, positive up.
+            EV_SCROLL => Event::Wheel {
+                x: self.pointer.0,
+                y: self.pointer.1,
+                dx: 0,
+                dy: -y.signum(),
+                modifiers,
+            },
+            EV_CLOSE => Event::Close,
+            EV_FOCUS => Event::Focus(raw.down != 0),
+            EV_RESIZE => {
+                let mut surface = Surface::default();
+                // SAFETY: A place for the surface.
+                let status =
+                    unsafe { call(WIN_SURFACE, [self.id, (&raw mut surface) as c_long, 0, 0, 0, 0]) };
+                if status < 0 {
+                    return None;
+                }
+                self.surface = surface;
+                Event::Resize {
+                    width: surface.w,
+                    height: surface.h,
+                }
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// `WK_*`, or with Ctrl or Alt the unshifted character of the key.
+fn key_of(key: u32) -> Option<Key> {
+    Some(match key {
+        0..WK_FIRST => Key::Char(char::from_u32(key)?),
+        0x100 => Key::Backspace,
+        0x101 => Key::Tab,
+        0x102 => Key::Enter,
+        0x103 => Key::Escape,
+        0x104 => Key::Delete,
+        0x105 => Key::Left,
+        0x106 => Key::Right,
+        0x107 => Key::Up,
+        0x108 => Key::Down,
+        0x109 => Key::Home,
+        0x10A => Key::End,
+        0x10B => Key::PageUp,
+        0x10C => Key::PageDown,
+        0x10D => Key::Insert,
+        WK_F1..=0x12B => Key::Function((key - WK_F1 + 1) as u8),
+        _ => return None,
+    })
+}
+
+impl Window for SenosWindow {
+    fn size(&self) -> (i32, i32) {
+        (self.surface.w, self.surface.h)
+    }
+
+    fn fd(&self) -> i32 {
+        self.events_fd
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        if self.queue.is_empty() {
+            self.fetch();
+        }
+        self.queue.pop_front()
+    }
+
+    fn present(&mut self, pixels: &[u32], width: i32, height: i32) {
+        let Surface { px, w, h, stride, .. } = self.surface;
+        // Drawn for a size the window no longer has: the resize event brings a new drawing.
+        if (width, height) != (w, h) || px == 0 || w <= 0 || h <= 0 || stride < w {
+            return;
+        }
+        let (row, stride) = (w as usize, stride as usize);
+        assert!(pixels.len() >= row * h as usize);
+        // SAFETY: The kernel mapped h rows of stride pixels at px, and nothing else holds a reference.
+        let shown =
+            unsafe { std::slice::from_raw_parts_mut(px as *mut u32, stride * (h as usize - 1) + row) };
+        // Copy the rows that differ, and name the band they are in.
+        let mut band: Option<(usize, usize)> = None;
+        for (y, new) in pixels.chunks_exact(row).take(h as usize).enumerate() {
+            let old = &mut shown[y * stride..y * stride + row];
+            if old != new {
+                old.copy_from_slice(new);
+                band = Some((band.map_or(y, |(top, _)| top), y));
+            }
+        }
+        if let Some((top, last)) = band {
+            let rows = (last - top + 1) as c_long;
+            self.control(CTL_PRESENT_RECT, [0, top as c_long, w.into(), rows]);
+        }
+    }
+
+    fn set_title(&mut self, title: &str) {
+        let title = c_text(title);
+        // SAFETY: A NUL-terminated string.
+        unsafe { call(WIN_SET_TITLE, [self.id, title.as_ptr() as c_long, 0, 0, 0, 0]) };
+    }
+
+    fn set_clipboard(&mut self, text: &str) {
+        // SAFETY: The text and its length.
+        unsafe {
+            call(
+                CLIP_SET,
+                [text.as_ptr() as c_long, text.len() as c_long, 0, 0, 0, 0],
+            )
+        };
+    }
+
+    fn request_clipboard(&mut self) {
+        let mut text = vec![0u8; CLIPBOARD_MAX];
+        // SAFETY: A buffer of the length given.
+        let length = unsafe {
+            call(
+                CLIP_GET,
+                [text.as_mut_ptr() as c_long, CLIPBOARD_MAX as c_long, 0, 0, 0, 0],
+            )
+        };
+        text.truncate(length.max(0) as usize);
+        self.received = String::from_utf8_lossy(&text).into_owned();
+        self.queue.push_back(Event::Clipboard);
+    }
+
+    fn take_clipboard(&mut self) -> String {
+        std::mem::take(&mut self.received)
+    }
+}

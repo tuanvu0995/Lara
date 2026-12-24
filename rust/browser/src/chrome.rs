@@ -26,6 +26,8 @@ pub enum PageCover {
     Empty,
     /// The Settings tab.
     Settings,
+    /// There is no engine to load the address with.
+    NoEngine,
     /// The page's process ended.
     Stopped,
     /// The site could not be reached; the reason, once it is known.
@@ -305,6 +307,9 @@ impl Chrome<'_> {
                 painter.large_icon("logo", page, t.line);
             }
             PageCover::Settings => self.draw_settings(painter),
+            PageCover::NoEngine => {
+                self.draw_message(painter, "No web engine yet", "Pages cannot be shown", cover)
+            }
             PageCover::Stopped => {
                 self.draw_message(painter, "This page stopped", "Reload it to continue", cover)
             }
@@ -452,6 +457,9 @@ impl Chrome<'_> {
         let top = button.y - 2 * theme::CONTROL_H - theme::SP4;
         line(painter, BOLD, top, title, t.text);
         line(painter, BODY, top + theme::CONTROL_H, text, t.dim);
+        if button_label(cover).is_empty() {
+            return;
+        }
         let fill = if self.hover == Target::Page {
             t.default_hover
         } else {
@@ -484,6 +492,7 @@ fn button_label(cover: PageCover) -> &'static str {
     match cover {
         PageCover::Unreachable(_) => "Try again",
         PageCover::BadCertificate => "Go back",
+        PageCover::NoEngine => "",
         _ => "Reload",
     }
 }

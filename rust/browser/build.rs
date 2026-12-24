@@ -23,7 +23,24 @@ fn main() {
     println!("cargo:rerun-if-changed={LADYBIRD_SOURCE}/Services/Hub");
     run(Command::new("python3").args(["-B", "gen_bindings.py", LADYBIRD_SOURCE, &output]));
 
-    let compiler = env::var("CC").unwrap_or_else(|_| "cc".into());
+    // For SenOS the library is built by the bare-metal cross compiler: its ELF objects link into the Linux
+    // program, and the host's compiler would make objects of the host.
+    let senos = env::var_os("CARGO_FEATURE_SENOS").is_some();
+    let tool = |name: &str, host: &str, cross: &str| {
+        env::var(name).unwrap_or_else(|_| if senos { cross } else { host }.into())
+    };
+    let compiler = tool("CC", "cc", "aarch64-elf-gcc");
+    let cross_flags: &[&str] = if senos {
+        &[
+            "-ffreestanding",
+            "-fno-stack-protector",
+            // The cross compiler brings no C library: the headers for third-party code of the tree serve.
+            "-isystem",
+            "../../include/libc",
+        ]
+    } else {
+        &[]
+    };
     let objects: Vec<String> = DRAWING
         .iter()
         .map(|source| {
@@ -43,17 +60,20 @@ fn main() {
                     "-o",
                     &object,
                 ])
+                .args(cross_flags)
                 // gui/gfx.c includes kernel.h only for the standard types: the host tests' stand-in serves.
                 .arg(format!("-I{ROOT}/tests/host/stub"))
                 .arg(format!("-I{ROOT}/include")));
             object
         })
         .collect();
-    run(Command::new("ar")
+    run(Command::new(tool("AR", "ar", "aarch64-elf-ar"))
         .arg("rcs")
         .arg(format!("{output}/libsenos_gfx.a"))
         .args(&objects));
     println!("cargo:rustc-link-search=native={output}");
     println!("cargo:rustc-link-lib=static=senos_gfx");
-    println!("cargo:rustc-link-lib=dylib=X11");
+    if !senos {
+        println!("cargo:rustc-link-lib=dylib=X11");
+    }
 }

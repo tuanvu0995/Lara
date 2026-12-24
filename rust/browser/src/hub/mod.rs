@@ -105,7 +105,8 @@ pub enum HubEvent {
 }
 
 struct State {
-    connection: Arc<HubConnection>,
+    /// None without an engine: what would be sent is dropped.
+    connection: Option<Arc<HubConnection>>,
     views: HashMap<u64, View>,
     events: Vec<HubEvent>,
 }
@@ -115,6 +116,13 @@ impl State {
         change(self.views.entry(id).or_default());
         self.events.push(HubEvent::Changed(id));
         Ok(())
+    }
+
+    /// Sends to the hub; a hub that is gone is noticed where its messages are read.
+    fn post<M: EndpointMessage<Endpoint = hub_server::Endpoint>>(&self, message: M) {
+        if let Some(connection) = &self.connection {
+            let _ = connection.post(message);
+        }
     }
 
     fn add_backing_stores(&mut self, view_id: u64, ids: &[i32], images: Vec<Gfx_SharedImage>) {
@@ -135,7 +143,7 @@ impl State {
         &self,
         answer: M,
     ) -> Result<(), Misbehavior> {
-        let _ = self.connection.post(answer);
+        self.post(answer);
         Ok(())
     }
 }
@@ -178,15 +186,15 @@ impl hub_client::Stub for State {
         }
         view.painted = Some((message.size.width, message.size.height));
         let previous = view.front.replace(message.bitmap_id);
+        view.step.painted();
         // The compositor stops painting once it has no bitmap left, so give the old one back.
         if let Some(bitmap_id) = previous.filter(|&previous| previous != message.bitmap_id) {
             let release = to_hub::ReleaseBackingStore {
                 page_id: message.page_id,
                 bitmap_id,
             };
-            let _ = self.connection.post(release);
+            self.post(release);
         }
-        view.step.painted();
         self.events.push(HubEvent::Painted(message.view_id));
         Ok(())
     }
@@ -427,12 +435,20 @@ fn check_release(path: &str) -> Result<(), Error> {
     ))?)
 }
 
-pub struct Hub {
-    state: State,
+/// What there is of a running hub.
+struct Engine {
     dispatcher: Dispatcher<hub_client::Endpoint, hub_server::Endpoint>,
     /// One byte arrives here for every message, so that the event loop can wait for it.
     wake: UnixStream,
     child: Child,
+}
+
+pub struct Hub {
+    state: State,
+    /// None where no engine runs: views are then only the address they were asked to show.
+    engine: Option<Engine>,
+    /// The number of the last view made without an engine.
+    last_view: u64,
     theme: Vec<u8>,
     prefers_dark: bool,
 }
@@ -467,15 +483,19 @@ impl Hub {
             let _ = (&waker).write(&[0]);
         });
         let state = State {
-            connection,
+            connection: Some(connection),
             views: HashMap::new(),
             events: Vec::new(),
         };
-        let hub = Self {
-            state,
+        let engine = Engine {
             dispatcher,
             wake,
             child,
+        };
+        let hub = Self {
+            state,
+            engine: Some(engine),
+            last_view: 0,
             theme: SYSTEM_THEME.to_vec(),
             prefers_dark,
         };
@@ -485,9 +505,28 @@ impl Hub {
         Ok(hub)
     }
 
-    /// Readable when the hub has sent something.
+    /// A hub that is not there, for the window alone: nothing loads.
+    pub fn without_engine(prefers_dark: bool) -> Self {
+        Self {
+            state: State {
+                connection: None,
+                views: HashMap::new(),
+                events: Vec::new(),
+            },
+            engine: None,
+            last_view: 0,
+            theme: Vec::new(),
+            prefers_dark,
+        }
+    }
+
+    pub fn has_engine(&self) -> bool {
+        self.engine.is_some()
+    }
+
+    /// Readable when the hub has sent something; negative without an engine.
     pub fn wake_fd(&self) -> i32 {
-        self.wake.as_raw_fd()
+        self.engine.as_ref().map_or(-1, |engine| engine.wake.as_raw_fd())
     }
 
     pub fn view(&self, id: u64) -> Option<&View> {
@@ -496,9 +535,12 @@ impl Hub {
 
     /// Handles what has arrived. An error means that the hub is gone.
     pub fn receive(&mut self) -> Result<Vec<HubEvent>, Error> {
+        let Some(engine) = &mut self.engine else {
+            return Ok(Vec::new());
+        };
         let mut bytes = [0; 64];
-        while std::io::Read::read(&mut self.wake, &mut bytes).is_ok_and(|read| read > 0) {}
-        while let Some(RawMessage(bytes, attachments)) = self
+        while std::io::Read::read(&mut engine.wake, &mut bytes).is_ok_and(|read| read > 0) {}
+        while let Some(RawMessage(bytes, attachments)) = engine
             .dispatcher
             .next_message()
             .map_err(|_| "ladybird-hub closed the connection")?
@@ -513,8 +555,10 @@ impl Hub {
 
     /// Sends a message that expects no answer.
     pub fn send<M: EndpointMessage<Endpoint = hub_server::Endpoint>>(&self, message: M) -> Result<(), Error> {
-        self.state
-            .connection
+        let Some(connection) = &self.state.connection else {
+            return Ok(());
+        };
+        connection
             .post(message)
             .map_err(|error| format!("cannot send: {error:?}").into())
     }
@@ -523,13 +567,18 @@ impl Hub {
     where
         R: libipc_rust::SyncMessage<Endpoint = hub_server::Endpoint>,
     {
-        self.state
-            .connection
+        let connection = self.state.connection.as_ref().ok_or("there is no engine")?;
+        connection
             .request(request)
             .map_err(|error| format!("request failed: {error:?}").into())
     }
 
     pub fn create_view(&mut self, size: (i32, i32)) -> Result<u64, Error> {
+        if self.engine.is_none() {
+            self.last_view += 1;
+            self.state.views.entry(self.last_view).or_default();
+            return Ok(self.last_view);
+        }
         let mut theme = std::fs::File::from(libipc_rust::create_anonymous_file()?);
         theme.write_all(&self.theme)?;
         let request = Hub_NewViewRequest {
@@ -611,7 +660,9 @@ impl Hub {
             view.url = url.to_owned();
             view.title.clear();
             view.crashed = false;
-            view.step = Step::Requested;
+            if self.engine.is_some() {
+                view.step = Step::Requested;
+            }
         }
         self.send(to_hub::ViewLoad {
             view_id,
@@ -642,8 +693,11 @@ impl Hub {
 impl Drop for Hub {
     fn drop(&mut self) {
         // The hub ends on its own once this process is gone; ending it here keeps runs separate.
+        let Some(engine) = &mut self.engine else {
+            return;
+        };
         // SAFETY: Signals the child that we started and have not waited for.
-        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
-        let _ = self.child.wait();
+        unsafe { libc::kill(engine.child.id() as libc::pid_t, libc::SIGTERM) };
+        let _ = engine.child.wait();
     }
 }

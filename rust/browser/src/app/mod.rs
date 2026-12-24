@@ -47,7 +47,8 @@ struct Tab {
 pub struct App<W: Window> {
     window: W,
     hub: Hub,
-    diagnoser: Diagnoser,
+    /// None without an engine, which alone reports pages that fail.
+    diagnoser: Option<Diagnoser>,
     theme: &'static Theme,
     tabs: Tabs<Tab>,
     layout: Layout,
@@ -87,8 +88,8 @@ impl<W: Window> App<W> {
         };
         let mut app = Self {
             window,
+            diagnoser: hub.has_engine().then(Diagnoser::new).transpose()?,
             hub,
-            diagnoser: Diagnoser::new()?,
             theme,
             tabs: Tabs::default(),
             layout: Layout::new(width, height, 1, 0, 0, &METRICS),
@@ -138,7 +139,12 @@ impl<W: Window> App<W> {
             for event in self.hub.receive()? {
                 self.hub_event(event)?;
             }
-            for answer in self.diagnoser.answers() {
+            for answer in self
+                .diagnoser
+                .as_mut()
+                .map(Diagnoser::answers)
+                .unwrap_or_default()
+            {
                 self.diagnosed(answer);
             }
             if self.quit {
@@ -151,7 +157,8 @@ impl<W: Window> App<W> {
                 // Drawing may have read events into the window system's queue, where poll cannot see them.
                 continue;
             }
-            wait(&[self.window.fd(), self.hub.wake_fd(), self.diagnoser.wake_fd()])?;
+            let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
+            wait(&[self.window.fd(), self.hub.wake_fd(), diagnoser])?;
         }
         Ok(())
     }
@@ -323,6 +330,7 @@ impl<W: Window> App<W> {
         match self.tabs.active() {
             Some(tab) if tab.settings => PageCover::Settings,
             Some(tab) if !tab.used => PageCover::Empty,
+            Some(_) if !self.hub.has_engine() => PageCover::NoEngine,
             Some(tab) => match self.hub.view(tab.view) {
                 Some(view) if view.crashed => PageCover::Stopped,
                 Some(view) => match address::failure(&view.title) {
@@ -442,7 +450,10 @@ impl<W: Window> App<W> {
         let target = self.layout.hit(x, y);
         let mut hover = target;
         let cover = self.cover();
-        let has_button = !matches!(cover, PageCover::None | PageCover::Empty | PageCover::Settings);
+        let has_button = !matches!(
+            cover,
+            PageCover::None | PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+        );
         if has_button && target == Target::Page {
             let on_button = chrome::message_button(self.layout.page, cover).contains(x, y);
             hover = if on_button { Target::Page } else { Target::Nothing };
@@ -497,7 +508,7 @@ impl<W: Window> App<W> {
                     self.held = Some(button);
                     self.send_pointer(Pointing::MouseDown, x, y, Some(button), modifiers, (0, 0))?;
                 }
-                PageCover::Empty => {}
+                PageCover::Empty | PageCover::NoEngine => {}
                 PageCover::Settings => {
                     if button == Button::Left {
                         self.settings_press(x, y);
@@ -563,7 +574,10 @@ impl<W: Window> App<W> {
             Some(_)
                 if pressed
                     && key == Key::Enter
-                    && !matches!(self.cover(), PageCover::Empty | PageCover::Settings) =>
+                    && !matches!(
+                        self.cover(),
+                        PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+                    ) =>
             {
                 self.press_message_button()
             }
@@ -682,7 +696,9 @@ impl<W: Window> App<W> {
         let elapsed = tab
             .load_started
             .map_or_else(Default::default, |started| started.elapsed());
-        self.diagnoser.ask(view, state.url.clone(), host, elapsed);
+        if let Some(diagnoser) = &self.diagnoser {
+            diagnoser.ask(view, state.url.clone(), host, elapsed);
+        }
     }
 
     fn diagnosed(&mut self, answer: Answer) {
@@ -809,6 +825,7 @@ impl<W: Window> App<W> {
 fn wait(descriptors: &[i32]) -> std::io::Result<()> {
     let mut polled: Vec<libc::pollfd> = descriptors
         .iter()
+        .filter(|&&fd| fd >= 0)
         .map(|&fd| libc::pollfd {
             fd,
             events: libc::POLLIN,
