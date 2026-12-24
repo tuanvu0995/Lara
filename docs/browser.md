@@ -47,8 +47,8 @@ warning is about.
 browser [--light | --dark] [--size WIDTHxHEIGHT] [ADDRESS...]
 ```
 
-One tab is opened per address. The default is the dark theme at 720x434, the window of the design without the
-title bar that the window system draws. `HUB` overrides the path of `ladybird-hub`; `HUB_ARGS` replaces its
+One tab is opened per address. The default is the dark theme at 718x433: the content of the design's 720x460
+window, without the title bar and the frame that the window system draws. `HUB` overrides the path of `ladybird-hub`; `HUB_ARGS` replaces its
 arguments (default `--force-cpu-painting`).
 
 Tests of the pure logic:
@@ -85,8 +85,8 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 - **Loading**: a clock on the tab and a 2 px line over the top of the page, at 35 % when the page is asked for
   and 70 % when it starts to arrive. The old page stays until the new one paints.
 - **Link** under the pointer: its address at the bottom left.
-- **Views in place of a page**: a new tab, a page that cannot be reached, a refused certificate (only "Go
-  back"), a page whose process ended.
+- **Views in place of a page**: a new tab, a page that cannot be opened ("Page can't open", "No answer from
+  <host>" for every reason), a refused certificate (only "Go back"), a page whose process ended.
 
 | Keys | Action |
 |---|---|
@@ -97,6 +97,10 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 | Alt+Left, Alt+Right | back, forward |
 
 ## Design notes
+
+- From the top of the content: the tab strip is 22 px and a 1 px line (at y 22, also under the shown tab), the
+  toolbar 28 px and a 1 px line (at y 51), the page starts at y 52. The address field is at y 27 to 46, its
+  marks and text 8 px inside its border. Icons of the bars are the 10 px forms.
 
 - The chrome is drawn into a pixel buffer by the system's drawing library, with the generated design tokens,
   so it looks like the rest of the system. The toolkit (`rust/senkit`) is not reused: it is `no_std` and

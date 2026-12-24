@@ -402,10 +402,10 @@ impl<W: Window> App<W> {
             // The first click selects the whole address; the next ones place the caret.
             (Target::Address, Button::Left) => match &mut self.editing {
                 Some(line) => {
-                    let start = self.layout.address.x + crate::theme::SP4;
+                    let text = chrome::address_text_area(self.layout.address);
                     let advance = crate::gfx::advance(crate::gfx::SMALL);
-                    let cells = ((self.layout.address.w - 2 * crate::theme::SP4).max(0) / advance) as usize;
-                    let column = ((x - start + advance / 2).max(0) / advance) as usize;
+                    let cells = (text.w / advance) as usize;
+                    let column = ((x - text.x + advance / 2).max(0) / advance) as usize;
                     let position = line.scroll(cells) + column;
                     line.home();
                     for _ in 0..position.min(line.len()) {

@@ -61,8 +61,8 @@ impl Chrome<'_> {
         painter.fill(strip, t.surface);
         painter.fill(
             Rect {
-                y: strip.h - 1,
-                h: 1,
+                y: strip.h - theme::METRICS.border,
+                h: theme::METRICS.border,
                 ..strip
             },
             t.line,
@@ -80,14 +80,7 @@ impl Chrome<'_> {
                 (false, false) => (t.surface, t.dim),
             };
             let whole = tab.whole;
-            // The shown tab has no bottom line: it joins the toolbar below.
-            painter.fill(
-                Rect {
-                    h: whole.h - i32::from(!active),
-                    ..whole
-                },
-                fill,
-            );
+            painter.fill(whole, fill);
             painter.fill(
                 Rect {
                     x: whole.x + whole.w - 1,
@@ -135,13 +128,7 @@ impl Chrome<'_> {
         painter.unclip();
         let new_tab = self.layout.new_tab;
         if self.hover == Target::NewTab {
-            painter.fill(
-                Rect {
-                    h: new_tab.h - 1,
-                    ..new_tab
-                },
-                t.hover,
-            );
+            painter.fill(new_tab, t.hover);
         }
         painter.icon("plus", new_tab, t.text);
     }
@@ -193,13 +180,10 @@ impl Chrome<'_> {
         if self.editing.is_some() {
             painter.ring(field, theme::RADIUS, theme::FOCUS_RING, border);
         }
-        let mut x = field.x + theme::SP4;
-        let right = field.x + field.w - theme::SP4;
-        painter.clip(Rect {
-            x,
-            w: (right - x).max(0),
-            ..field
-        });
+        let inner = address_text_area(field);
+        let mut x = inner.x;
+        let right = inner.x + inner.w;
+        painter.clip(inner);
         let advance = gfx::advance(SMALL);
         match self.editing {
             Some(line) => {
@@ -276,8 +260,9 @@ impl Chrome<'_> {
                 self.draw_message(painter, "This page stopped", "Reload it to continue", cover)
             }
             PageCover::Unreachable => {
+                // The engine does not say why a page failed, so one text serves every reason.
                 let text = format!("No answer from {}", self.host());
-                self.draw_message(painter, "Can't reach this page", &text, cover);
+                self.draw_message(painter, "Page can't open", &text, cover);
             }
             PageCover::BadCertificate => {
                 let text = format!("{} can't prove who it is", self.host());
@@ -371,6 +356,16 @@ impl Chrome<'_> {
         };
         painter.boxed(button, theme::RADIUS, fill, fill);
         line(painter, SMALL, button.y, button_label(cover), t.on_accent);
+    }
+}
+
+/// Where the marks and the text of the address field go: inside its border, with a space on both sides.
+pub fn address_text_area(field: Rect) -> Rect {
+    let inset = theme::METRICS.border + theme::SP4;
+    Rect {
+        x: field.x + inset,
+        w: (field.w - 2 * inset).max(0),
+        ..field
     }
 }
 

@@ -18,6 +18,7 @@ impl Rect {
 /// The design values that the layout needs, in pixels.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
+    /// The height of a tab; the strip has a line of `border` under it.
     pub tab_height: i32,
     /// The width of a tab, so that a new title never moves the others.
     pub tab_width: i32,
@@ -27,6 +28,7 @@ pub struct Metrics {
     pub tab_active_min_width: i32,
     pub new_tab_width: i32,
     pub close_size: i32,
+    /// The height of the toolbar without the line of `border` under it.
     pub toolbar_height: i32,
     pub toolbar_pad: i32,
     pub control_height: i32,
@@ -78,7 +80,7 @@ impl Layout {
             x: 0,
             y: 0,
             w: width,
-            h: m.tab_height,
+            h: m.tab_height + m.border,
         };
         let room = (width - m.new_tab_width).max(0);
         let count = tab_count as i32;
@@ -125,7 +127,8 @@ impl Layout {
                 };
                 let close = if width == m.tab_width || index == shown {
                     Rect {
-                        x: x + width - m.close_size - m.control_gap,
+                        // Inside the line that separates the tab from the next one.
+                        x: x + width - m.border - m.close_size - m.control_gap,
                         y: (m.tab_height - m.close_size) / 2,
                         w: m.close_size,
                         h: m.close_size,
@@ -145,11 +148,11 @@ impl Layout {
 
         let toolbar = Rect {
             x: 0,
-            y: m.tab_height,
+            y: tab_strip.h,
             w: width,
-            h: m.toolbar_height,
+            h: m.toolbar_height + m.border,
         };
-        let y = toolbar.y + (m.toolbar_height - m.border - m.control_height) / 2;
+        let y = toolbar.y + (m.toolbar_height - m.control_height) / 2;
         let button = |index: i32| Rect {
             x: m.toolbar_pad + index * (m.icon_button_width + m.control_gap),
             y,
@@ -241,11 +244,14 @@ mod tests {
             l.page,
             Rect {
                 x: 0,
-                y: 50,
+                y: 52,
                 w: 800,
-                h: 550
+                h: 548
             }
         );
+        assert_eq!((l.tab_strip.h, l.tabs[0].whole.h, l.toolbar.y), (23, 22, 23));
+        assert_eq!((l.address.y, l.address.h), (27, 20));
+        assert_eq!(l.tabs[0].close.x, 139);
         assert_eq!(l.address.x + l.address.w, 792);
         assert_eq!(Layout::new(100, 20, 1, 0, 0, &M).page.h, 0);
     }

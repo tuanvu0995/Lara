@@ -16,8 +16,9 @@ use platform::x11::X11Window;
 type Error = Box<dyn std::error::Error>;
 
 const DEFAULT_HUB: &str = "/opt/ladybird/libexec/ladybird-hub";
-/// The window of the design, without the 26 px of the title bar that the window system draws.
-const DEFAULT_SIZE: (i32, i32) = (720, 434);
+/// The content of the design's 720x460 window: the window system draws a title bar of 26 px above it and a
+/// frame of 1 px on the other three sides.
+const DEFAULT_SIZE: (i32, i32) = (718, 433);
 const USAGE: &str = "usage: browser [--light | --dark] [--size WIDTHxHEIGHT] [ADDRESS...]
 environment: HUB (path of ladybird-hub), HUB_ARGS (its arguments, default --force-cpu-painting)";
 
