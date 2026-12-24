@@ -97,6 +97,52 @@ What differs from Linux:
   package that asks for the permission (**Planned**).
 - There is no middle button, so tabs are closed with their button, Ctrl+W or the menu.
 
+## Packaging the engine
+
+**Planned.** Nothing of this is built, and SenOS cannot run the engine yet. This is where its files would go
+and how large they are.
+
+```
+/data/apps/browser/
+  app.elf              the window (this program)
+  libexec/             ladybird-hub and its helpers
+  lib/                 the engine's own libraries
+  share/               its resources
+```
+
+The three folders keep the names and places of the official package, where the programs look for one another
+and for their files, so nothing in them needs a patch for it. The settings, profile, cookies and downloads of
+a user stay where they are for every app: in the user's data folder and home folder.
+
+Sizes in the official `ladybird` 2026.52.0 package for ARM64 (read from the package's file list, not stripped
+or rebuilt; MB = 1,000,000 bytes):
+
+| Part | Files | MB |
+|---|---|---|
+| hub | `ladybird-hub` | 28.0 |
+| web pages | `ladybird-render` | 77.5 |
+| painting, network, images | `ladybird-gpu`, `-net`, `-image` | 33.6 |
+| sound and video | `ladybird-media`, `-video`, `-audio` | 7.3 |
+| ICU | `libicudata`, `libicui18n`, `libicuuc` | 34.9 |
+| media codecs | `libavcodec-ladybird`, `libavutil-ladybird`, `libswresample-ladybird` | 5.1 |
+| resources | `share/`, 176 files in the whole package | 14.5 |
+| **Total** | | **about 201** |
+
+Left out: the Qt interface and its libraries, WebDriver, and the helpers for WebRTC, camera, symbolizing and
+probing. Not counted: the libraries the package takes from the Linux system (C and C++ runtime, fonts, TLS
+and others; `LLVM` and Mesa are not needed with CPU painting).
+
+What the system has to change before such a package can exist:
+
+- **Package format** ([packages.md](packages.md)): at most 32 files and 32 MB per package today. The engine
+  is about six times that size, and its resources alone are more files than allowed.
+- **Disk**: a normal start has a 128 MB disk.
+- **Starting helpers**: only a system app may start a program with chosen descriptors (`C3_spawn`), and a
+  program started from a file other than `app.elf` gets an identity of its own. The hub and its helpers have
+  to run under the browser's identity and permissions.
+- **Running the binaries**: the official ones need a dynamic linker and glibc. Either SenOS gets a loader, or
+  the engine is built from source as static programs, which makes each of them larger than in the table.
+
 ## Release pin
 
 The protocol between the two processes is internal to Ladybird: message numbers follow the order in the
