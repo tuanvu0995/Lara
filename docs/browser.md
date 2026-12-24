@@ -53,6 +53,8 @@ One tab is opened per address. The default is the dark theme at 718x433: the con
 window, without the title bar and the frame that the window system draws. `HUB` overrides the path of `ladybird-hub`; `HUB_ARGS` replaces its
 arguments (default `--force-cpu-painting`).
 
+The window's title is the page's title alone.
+
 Tests of the pure logic:
 
 ```sh
@@ -197,6 +199,12 @@ widths 64 and 96, new-tab button 24, close button 16, address caret 14.
 
 Ubuntu 24.04 guest in QEMU on an Apple M2 Pro, 2 vCPUs, 2 GB, no GPU, one run each, 2026-12-25. PSS of the
 whole process tree; no process mapped a Qt library.
+
+After the menus, downloads, search and settings were added, the same day, the light cases again, 718x433: 105 MB
+for `about:blank`, 118 / 121 MB for one and two local pages; the browser process alone 4.6 MB (PSS), the
+stripped binary 1.05 MB. The heavy pages were not measured again.
+
+The first figures, before those additions:
 
 | Pages | 720x434 | 1280x800 |
 |---|---|---|
