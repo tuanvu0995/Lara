@@ -156,7 +156,7 @@ The disk, made on the development computer (tried with the browser program alone
 ```sh
 make -C senfs tool                                     # senfs/build/senfs
 senfs/build/senfs mkfs big.img --create 1G
-senfs/build/senfs put big.img -r --parents <tree> /    # <tree>: see below
+senfs/build/senfs put big.img -r --parents --mode 755 <tree> /    # <tree>: see below
 make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
 ```
 
@@ -185,6 +185,14 @@ What the kernel needs, roughly in the order a start reaches it:
 | `memfd_create` and shared mappings | pictures and other data between processes | missing |
 | `epoll`, `ppoll`, `eventfd`, pipes | event loops | `ppoll`, `eventfd` and pipes exist; `epoll` missing |
 | signals | the hub watching its helpers | missing |
+
+### Test programs for the kernel work
+
+`tools/ladder/` holds small programs that ask for one of these features after another: a dynamically linked
+program, threads, a helper that gets shared memory over a socket, and then Ladybird's image decoder and request
+server started on their own. `tools/ladder/build.sh <out>` runs on an ARM64 Linux with the official package:
+it builds them, collects the loader and libraries into `<out>/tree` (the `<tree>` above), runs each step inside
+that tree alone and records its output and system calls. The binaries are not committed.
 
 ## Release pin
 
