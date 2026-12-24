@@ -64,6 +64,7 @@ RECEIVE = {
     "view_url_change": 2,
     "view_loading_state_change": 2,
     "view_load_finish": 2,
+    "view_load_start": 1,
     "view_crash_overlay_state_change": 2,
     "view_open_new_view": 2,
     "view_close": 1,

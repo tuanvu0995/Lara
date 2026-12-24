@@ -11,6 +11,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::Arc;
 
+use browser_core::progress::Step;
 use libipc_rust::transport::Transport;
 use libipc_rust::wire::{DispatchError, File, Misbehavior};
 use libipc_rust::{Attachment, Connection, DecodeError, Dispatcher, Endpoint, EndpointMessage};
@@ -58,8 +59,8 @@ pub struct View {
     pub title: String,
     pub url: String,
     pub is_loading: bool,
-    /// The navigation has a response and its page is being built.
-    pub committed: bool,
+    /// How far the running load is.
+    pub step: Step,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     /// The link under the pointer.
@@ -173,6 +174,7 @@ impl hub_client::Stub for State {
             };
             let _ = self.connection.post(release);
         }
+        view.step.painted();
         self.events.push(HubEvent::Painted(message.view_id));
         Ok(())
     }
@@ -197,9 +199,11 @@ impl hub_client::Stub for State {
         self.change(message.view_id, |view| {
             if message.is_loading {
                 view.hovered_link = None;
+                view.step.advance(Step::Requested);
+            } else {
+                view.step = Step::Idle;
             }
             view.is_loading = message.is_loading;
-            view.committed &= message.is_loading;
         })
     }
 
@@ -207,7 +211,16 @@ impl hub_client::Stub for State {
         &mut self,
         message: from_hub::ViewTopLevelNavigationCommit,
     ) -> Result<(), Misbehavior> {
-        self.change(message.view_id, |view| view.committed = view.is_loading)
+        self.change(message.view_id, |view| {
+            if view.is_loading {
+                view.step.advance(Step::Committed);
+            }
+        })
+    }
+
+    fn view_load_start(&mut self, message: from_hub::ViewLoadStart) -> Result<(), Misbehavior> {
+        // A new document begins: what was reached belongs to the one before it.
+        self.change(message.view_id, |view| view.step = Step::Started)
     }
 
     fn view_load_finish(&mut self, message: from_hub::ViewLoadFinish) -> Result<(), Misbehavior> {
@@ -499,6 +512,7 @@ impl Hub {
             view.url = url.to_owned();
             view.title.clear();
             view.crashed = false;
+            view.step = Step::Requested;
         }
         self.send(to_hub::ViewLoad {
             view_id,

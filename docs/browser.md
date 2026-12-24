@@ -83,8 +83,9 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
   `http` and for a refused certificate. One click selects the whole address. Only addresses are accepted
   (`https://` is added to a host name, `http://` to `localhost` and to numbers); there is **no search**.
-- **Loading**: a clock on the tab and a 2 px line over the top of the page, at 35 % when the page is asked for
-  and 70 % when it starts to arrive. The old page stays until the new one paints.
+- **Loading**: a clock on the tab and a 2 px line over the top of the page. The line stands for steps that
+  happened: asked for (10 %), the engine began (30 %), an answer arrived (60 %), the new page painted (85 %).
+  It never moves on a timer. The old page stays until the new one paints.
 - **Link** under the pointer: its address at the bottom left.
 - **Views in place of a page**: a new tab, a page that cannot be opened, a refused certificate (only "Go
   back"), a page whose process ended.

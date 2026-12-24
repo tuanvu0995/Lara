@@ -20,11 +20,6 @@ use crate::theme::{METRICS, Theme};
 
 type Error = Box<dyn std::error::Error>;
 
-/// The progress line while a page is asked for, and once it has started to arrive. The hub reports no
-/// finer steps, and the line moves on what it reports, never on a timer.
-const REQUESTED: i32 = 35;
-const RECEIVED: i32 = 70;
-
 #[derive(Default)]
 struct Tab {
     view: u64,
@@ -641,11 +636,9 @@ impl<W: Window> App<W> {
             editing: self.editing.as_ref(),
             invalid_address: self.invalid_address,
         };
-        let progress = match view {
-            Some(view) if view.is_loading && view.committed => RECEIVED,
-            Some(view) if view.is_loading => REQUESTED,
-            _ => 0,
-        };
+        let progress = view
+            .filter(|view| view.is_loading)
+            .map_or(0, |view| view.step.percent());
         let link = view
             .and_then(|view| view.hovered_link.as_deref())
             .filter(|_| cover == PageCover::None);
