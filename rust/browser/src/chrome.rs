@@ -45,6 +45,10 @@ pub struct Chrome<'a> {
     pub editing: Option<&'a LineEdit>,
     /// The typed text was not an address.
     pub invalid_address: bool,
+    /// The menu of the toolbar's button, or the downloads list, is open.
+    pub menu_open: bool,
+    /// How far the running downloads are, in percent.
+    pub downloading: Option<i32>,
 }
 
 /// The message under a field that does not hold an address.
@@ -159,6 +163,33 @@ impl Chrome<'_> {
         let reload = if loading { "close" } else { "rotr" };
         self.button(painter, self.layout.reload, reload, Target::Reload, true);
         self.draw_address(painter);
+        self.draw_menu_button(painter);
+    }
+
+    /// The menu button: filled while what it opens is open, and otherwise with a line that shows how far the
+    /// running downloads are.
+    fn draw_menu_button(&self, painter: &mut Painter<'_>) {
+        let (t, area) = (self.theme, self.layout.menu);
+        if self.menu_open {
+            painter.boxed(area, theme::RADIUS, theme::PINK, theme::PINK);
+            painter.icon("quick", area, t.on_accent);
+            return;
+        }
+        self.button(painter, area, "quick", Target::Menu, true);
+        if let Some(percent) = self.downloading {
+            let track = Rect {
+                x: area.x + 3,
+                y: area.y + area.h - 4,
+                w: 16,
+                h: 2,
+            };
+            painter.fill(track, t.line);
+            let done = Rect {
+                w: track.w * percent / 100,
+                ..track
+            };
+            painter.fill(done, theme::TEAL);
+        }
     }
 
     fn button(&self, painter: &mut Painter<'_>, area: Rect, icon: &str, target: Target, enabled: bool) {

@@ -24,7 +24,11 @@ pub enum Command {
     Copy,
     Paste,
     PasteAndOpen,
+    NewTab,
+    Downloads,
     OpenInNewTab(String),
+    /// Downloads what is at the address.
+    Save(String),
     CopyText(String),
     /// The tab commands name the tab by its view.
     ReloadTab(u64),
@@ -85,6 +89,9 @@ pub fn link(url: &str) -> Vec<Row> {
         rows.push(Row::Separator);
     }
     rows.push(item("Copy link", "", Command::CopyText(url.to_owned())));
+    if opens(url) {
+        rows.push(item("Save link as...", "", Command::Save(url.to_owned())));
+    }
     rows
 }
 
@@ -93,7 +100,20 @@ pub fn picture(url: &str) -> Vec<Row> {
     if !opens(url) {
         return Vec::new();
     }
-    vec![item("Open in new tab", "", Command::OpenInNewTab(url.to_owned()))]
+    vec![
+        item("Open in new tab", "", Command::OpenInNewTab(url.to_owned())),
+        Row::Separator,
+        item("Save picture as...", "", Command::Save(url.to_owned())),
+    ]
+}
+
+/// The menu of the toolbar's button.
+pub fn main() -> Vec<Row> {
+    vec![
+        item("New tab", "Ctrl+T", Command::NewTab),
+        Row::Separator,
+        item("Downloads", "Ctrl+J", Command::Downloads),
+    ]
 }
 
 /// Text that is selected in a page and cannot be edited.
@@ -258,7 +278,7 @@ mod tests {
 
     #[test]
     fn a_link_the_browser_must_not_open_can_only_be_copied() {
-        assert_eq!(labels(&link("https://a.example/")), ["Open in new tab", "Copy link"]);
+        assert_eq!(labels(&link("https://a.example/")), ["Open in new tab", "Copy link", "Save link as..."]);
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());
     }

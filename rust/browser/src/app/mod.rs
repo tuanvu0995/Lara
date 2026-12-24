@@ -20,6 +20,7 @@ use crate::popup;
 use crate::theme::{METRICS, Theme};
 
 mod clipboard;
+mod downloads;
 mod menus;
 
 use browser_core::menu::Menu;
@@ -55,6 +56,7 @@ pub struct App<W: Window> {
     clicks: ClickCounter,
     clipboard_readers: Vec<Reader>,
     menu: Option<Menu>,
+    downloads: downloads::Downloads,
     /// Where the pointer was last.
     pointer: (i32, i32),
     click_count: i32,
@@ -82,6 +84,7 @@ impl<W: Window> App<W> {
             clicks: ClickCounter::default(),
             clipboard_readers: Vec::new(),
             menu: None,
+            downloads: downloads::Downloads::default(),
             pointer: (0, 0),
             click_count: 1,
             focused: true,
@@ -173,7 +176,7 @@ impl<W: Window> App<W> {
         let Some(view) = self.view() else {
             return Ok(());
         };
-        self.close_menu();
+        self.close_popups();
         if previous != Some(view) {
             if let Some(previous) = previous.filter(|&id| self.hub.view(id).is_some()) {
                 self.hub.hide(previous)?;
@@ -332,7 +335,7 @@ impl<W: Window> App<W> {
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
             Event::Resize { .. } => {
-                self.close_menu();
+                self.close_popups();
                 self.relayout();
                 if let Some(view) = self.view() {
                     self.hub.resize(view, self.page_size())?;
@@ -341,7 +344,7 @@ impl<W: Window> App<W> {
             Event::Focus(focused) => {
                 self.focused = focused;
                 if !focused {
-                    self.close_menu();
+                    self.close_popups();
                 }
                 if let Some(view) = self.view() {
                     self.hub.set_focus(view, focused && self.editing.is_none())?;
@@ -349,7 +352,9 @@ impl<W: Window> App<W> {
             }
             Event::PointerMove { x, y, modifiers } => {
                 self.pointer = (x, y);
-                if self.menu.is_some() {
+                if self.downloads.open {
+                    self.dirty = true;
+                } else if self.menu.is_some() {
                     self.menu_move(x, y);
                 } else {
                     self.pointer_moved(x, y, modifiers)?;
@@ -380,7 +385,7 @@ impl<W: Window> App<W> {
                 dx,
                 dy,
                 modifiers,
-            } if self.menu.is_none() => match self.layout.hit(x, y) {
+            } if self.menu.is_none() && !self.downloads.open => match self.layout.hit(x, y) {
                 Target::Page if self.cover() == PageCover::None => {
                     self.send_pointer(Pointing::MouseWheel, x, y, None, modifiers, (dx, dy))?;
                 }
@@ -389,7 +394,7 @@ impl<W: Window> App<W> {
                 }
                 _ => {}
             },
-            Event::Wheel { .. } => self.close_menu(),
+            Event::Wheel { .. } => self.close_popups(),
             Event::Key { key, pressed, .. } if self.menu.is_some() => {
                 if pressed {
                     self.menu_key(key)?;
@@ -449,6 +454,9 @@ impl<W: Window> App<W> {
     }
 
     fn pressed(&mut self, x: i32, y: i32, button: Button, modifiers: Modifiers) -> Result<(), Error> {
+        if self.downloads.open {
+            return self.downloads_press(x, y, button);
+        }
         let target = self.layout.hit(x, y);
         if target != Target::Address && self.editing.is_some() {
             self.leave_address()?;
@@ -474,6 +482,7 @@ impl<W: Window> App<W> {
             (Target::CloseTab(index), Button::Left) => self.close_tab(index)?,
             (Target::Tab(index), Button::Left) => self.select(|tabs| tabs.activate(index))?,
             (Target::NewTab, Button::Left) => self.new_tab()?,
+            (Target::Menu, Button::Left) => self.open_main_menu(),
             (Target::Back, Button::Left) => self.go(-1)?,
             (Target::Forward, Button::Left) => self.go(1)?,
             (Target::Reload, Button::Left) => self.reload_or_stop()?,
@@ -499,6 +508,10 @@ impl<W: Window> App<W> {
     }
 
     fn key(&mut self, key: Key, pressed: bool, modifiers: Modifiers) -> Result<(), Error> {
+        if pressed && key == Key::Escape && self.downloads.open {
+            self.close_popups();
+            return Ok(());
+        }
         if pressed && self.shortcut(key, modifiers)? {
             return Ok(());
         }
@@ -527,6 +540,7 @@ impl<W: Window> App<W> {
             Key::Char('w' | 'W') if ctrl => self.close_tab(self.tabs.active_index())?,
             Key::Char('l' | 'L') if ctrl => self.edit_address()?,
             Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
+            Key::Char('j' | 'J') if ctrl => self.toggle_downloads(),
             Key::Function(5) => self.reload_or_stop()?,
             Key::Tab if ctrl => self.select(|tabs| tabs.cycle(if shift { -1 } else { 1 }))?,
             Key::Left if alt => self.go(-1)?,
@@ -584,6 +598,8 @@ impl<W: Window> App<W> {
                 self.check_failure(view);
                 self.dirty = true;
             }
+            HubEvent::Download(state) => self.download_changed(*state),
+            HubEvent::DownloadRemoved(id) => self.download_removed(id),
             HubEvent::ContextMenu(view, request) => self.page_menu(view, *request),
             HubEvent::SetClipboard(text) => self.window.set_clipboard(&text),
             HubEvent::ReadClipboard { request, item } => {
@@ -651,6 +667,7 @@ impl<W: Window> App<W> {
         self.canvas
             .resize(width as usize * height as usize, self.theme.bg);
 
+        let list = self.downloads.open.then(|| self.downloads_list());
         let cover = self.cover();
         let view = self.view().and_then(|id| self.hub.view(id));
         let page = self.layout.page;
@@ -706,6 +723,8 @@ impl<W: Window> App<W> {
             title: view.map_or("", |view| view.title.as_str()),
             editing: self.editing.as_ref(),
             invalid_address: self.invalid_address,
+            menu_open: self.downloads.open || self.main_menu_open(),
+            downloading: self.downloads.jobs.running_percent(),
         };
         let progress = view
             .filter(|view| view.is_loading)
@@ -718,6 +737,9 @@ impl<W: Window> App<W> {
         chrome.draw_over_page(&mut painter, cover, progress, link);
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);
+        }
+        if let Some(list) = list {
+            popup::draw_downloads(&mut painter, self.theme, &list, &self.downloads.jobs, self.pointer);
         }
         self.window.present(&self.canvas, width, height);
 

@@ -17,10 +17,10 @@ browser  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers,
 
 | Path | Content |
 |---|---|
-| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, load errors, the hub's release check |
-| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`) and the menus (`menus.rs`) |
+| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, the downloads list, load errors, the hub's release check |
+| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`), the menus (`menus.rs`) and the downloads (`downloads.rs`) |
 | `rust/browser/src/chrome.rs` | draws the tab strip, the toolbar and the views that stand in place of a page |
-| `rust/browser/src/popup.rs` | draws what floats over the window: the menus |
+| `rust/browser/src/popup.rs` | draws what floats over the window: the menus and the downloads list |
 | `rust/browser/src/gfx.rs`, `theme.rs` | the system's drawing library (`gui/gfx.c`, `gui/icons12.c`) and design tokens (`theme_tokens.rs`) |
 | `rust/browser/src/platform/` | the `Window` trait and its X11 form |
 | `rust/browser/src/hub/` | the connection to `ladybird-hub` and the shared bitmaps |
@@ -80,7 +80,9 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 - **Tabs**, 160 px wide and 15 characters of title. When they do not fit they shrink to 64 px (the shown one to
   96 px, and only it keeps its close button), then the strip scrolls. A middle click closes a tab; the wheel
   over the strip changes tab. Pages that ask for a new tab get one. Closing the last tab closes the window.
-- **Toolbar**: back, forward, reload (stop while loading) and the address.
+- **Toolbar**: back, forward, reload (stop while loading), the address and the menu button (New tab,
+  Downloads). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
+  downloads are together.
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
   `http` and for a refused certificate. One click selects the whole address. Only addresses are accepted
   (`https://` is added to a host name, `http://` to `localhost` and to numbers); there is **no search**.
@@ -102,8 +104,21 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 | Ctrl+Tab, Ctrl+Shift+Tab | next, previous tab |
 | Ctrl+L | edit the address; Enter loads, Escape leaves |
 | Ctrl+R, F5 | reload or stop |
+| Ctrl+J | the downloads list |
 | Alt+Left, Alt+Right | back, forward |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
+
+**Downloads** (the menu button, or Ctrl+J; a 320 px list under the button, newest first). Each job shows its
+name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red. Its button
+stops a running download or tries a failed one again. Files are saved without a question into
+`$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates.
+
+The engine does the fetching and writes the file. It chooses the name too, and these were checked in the
+running program: a name from the server cannot leave the folder (`../../.bashrc` is saved as `.bashrc`
+inside it), an existing file is never replaced (`name (1).pdf`), a stopped or failed download leaves no file,
+and nothing downloaded is opened or run. A name that begins with a dot stays hidden. The list holds the
+downloads of this run; those that do not fit the window are not shown; closing the window ends the running
+ones. Not there: "Show in Files" (there is no file manager to call on Linux), pausing, clearing the list.
 
 **Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
 press outside only closes). A row is there only when what it does works.
@@ -111,14 +126,15 @@ press outside only closes). A row is there only when what it does works.
 | On | Rows |
 |---|---|
 | a page | Back, Forward (dimmed when there is nowhere to go), Reload, Select all |
-| a link | Open in new tab (not for `javascript:` and the like), Copy link |
-| a picture | Open in new tab. A picture that is a link gets the link's menu |
+| a link | Open in new tab, Copy link, Save link as... (only Copy link for `javascript:` and the like) |
+| a picture | Open in new tab, Save picture as... A picture that is a link gets the link's menu |
 | selected text | Copy, Select all |
 | a text field of a page | Cut, Copy (dimmed without a selection), Paste, Select all |
 | the address field | Cut, Copy, Paste, Paste and open, Select all |
 | a tab | Reload, Close, Close other tabs |
 
-The drawn "Copy picture" is left out: the clipboard holds text only. The engine finds out what was clicked;
+"Save ... as..." saves into the download folder without asking: there is no file dialog yet. The drawn
+"Copy picture" is left out: the clipboard holds text only. The engine finds out what was clicked;
 of its description the browser reads the kind, whether there is a selection or a text field, and the first
 address (`ipc_types.rs`).
 
@@ -167,7 +183,7 @@ adds width x height x 4 bytes). The stripped binary is 0.9 MB. With a page that 
 
 ## Not done
 
-- Search, history list, bookmarks, downloads, find in page, zoom, settings, private tabs, favicons.
+- Search, history list, bookmarks, find in page, zoom, settings, private tabs, favicons.
 - Pictures and other data on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
   focus ring traversal with Tab in the chrome.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.

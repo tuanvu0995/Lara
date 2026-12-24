@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+pub mod downloads;
 pub mod event;
 pub mod layout;
 pub mod line_edit;

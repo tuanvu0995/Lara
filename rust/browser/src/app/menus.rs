@@ -18,8 +18,20 @@ impl<W: Window> App<W> {
         self.dirty = true;
     }
 
-    pub(super) fn close_menu(&mut self) {
-        self.dirty |= self.menu.take().is_some();
+    /// Closes the menu or the downloads list.
+    pub(super) fn close_popups(&mut self) {
+        self.dirty |= self.menu.take().is_some() | std::mem::take(&mut self.downloads.open);
+    }
+
+    /// The menu under the toolbar's button, its right edge in line with the button's.
+    pub(super) fn open_main_menu(&mut self) {
+        let button = self.layout.menu;
+        let right = button.x + button.w;
+        self.open_menu(menu::main(), right - menu::WIDTH, button.y + button.h + 1);
+    }
+
+    pub(super) fn main_menu_open(&self) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.rows == menu::main())
     }
 
     /// The menu of what was clicked in a page, which the engine has found out.
@@ -71,12 +83,12 @@ impl<W: Window> App<W> {
         if menu.area.contains(x, y) {
             let command = menu.row_at(x, y).and_then(|row| menu.command(row));
             if let Some(command) = command.filter(|_| button != Button::Middle) {
-                self.close_menu();
+                self.close_popups();
                 self.run_command(command)?;
             }
             return Ok(());
         }
-        self.close_menu();
+        self.close_popups();
         Ok(())
     }
 
@@ -99,10 +111,10 @@ impl<W: Window> App<W> {
         match key {
             Key::Up => menu.step(false),
             Key::Down => menu.step(true),
-            Key::Escape => self.close_menu(),
+            Key::Escape => self.close_popups(),
             Key::Enter => {
                 if let Some(command) = menu.highlight.and_then(|row| menu.command(row)) {
-                    self.close_menu();
+                    self.close_popups();
                     self.run_command(command)?;
                 }
             }
@@ -130,6 +142,9 @@ impl<W: Window> App<W> {
                     self.read_clipboard(super::Reader::Address { open: true });
                 }
             }
+            Command::NewTab => self.new_tab()?,
+            Command::Downloads => self.toggle_downloads(),
+            Command::Save(url) => self.save(url)?,
             Command::OpenInNewTab(url) => {
                 self.new_tab()?;
                 self.load(&url)?;

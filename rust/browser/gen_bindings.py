@@ -60,6 +60,10 @@ SEND = {
     "view_answer",
     "answer_clipboard_text",
     "answer_clipboard_item",
+    "view_download_url",
+    "cancel_download",
+    "retry_download",
+    "remove_inactive_download",
 }
 
 # Hub -> UI: message name -> how many leading fields to decode.
@@ -91,6 +95,9 @@ RECEIVE = {
     "app_read_clipboard_item": 1,
     "view_request_paste_confirmation": 2,
     "view_request_context_menu": 2,
+    "download_added": 1,
+    "download_updated": 1,
+    "download_removed": 1,
 }
 
 # Responses: message name -> how many leading fields to decode.
@@ -103,6 +110,7 @@ HAND_WRITTEN = {
     "Hub::UIInfo",
     "Web::Clipboard::SystemClipboardItem",
     "WebView::ContextMenuRequest",
+    "Hub::DownloadState",
 }
 
 

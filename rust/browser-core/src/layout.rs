@@ -57,6 +57,8 @@ pub struct Layout {
     pub forward: Rect,
     pub reload: Rect,
     pub address: Rect,
+    /// The menu button at the right end of the toolbar.
+    pub menu: Rect,
     pub page: Rect,
 }
 
@@ -69,6 +71,7 @@ pub enum Target {
     Forward,
     Reload,
     Address,
+    Menu,
     Page,
     Nothing,
 }
@@ -159,11 +162,15 @@ impl Layout {
             w: m.icon_button_width,
             h: m.control_height,
         };
+        let menu = Rect {
+            x: width - m.toolbar_pad - m.icon_button_width,
+            ..button(0)
+        };
         let address_x = button(3).x;
         let address = Rect {
             x: address_x,
             y,
-            w: (width - m.toolbar_pad - address_x).max(0),
+            w: (menu.x - m.control_gap - address_x).max(0),
             h: m.control_height,
         };
 
@@ -184,6 +191,7 @@ impl Layout {
             forward: button(1),
             reload: button(2),
             address,
+            menu,
             page,
         }
     }
@@ -204,6 +212,7 @@ impl Layout {
             (self.back, Target::Back),
             (self.forward, Target::Forward),
             (self.reload, Target::Reload),
+            (self.menu, Target::Menu),
             (self.address, Target::Address),
             (self.page, Target::Page),
         ];
@@ -252,7 +261,8 @@ mod tests {
         assert_eq!((l.tab_strip.h, l.tabs[0].whole.h, l.toolbar.y), (23, 22, 23));
         assert_eq!((l.address.y, l.address.h), (27, 20));
         assert_eq!(l.tabs[0].close.x, 139);
-        assert_eq!(l.address.x + l.address.w, 792);
+        assert_eq!(l.address.x + l.address.w, 766);
+        assert_eq!((l.menu.x, l.menu.y, l.menu.w), (770, 27, 22));
         assert_eq!(Layout::new(100, 20, 1, 0, 0, &M).page.h, 0);
     }
 
@@ -302,6 +312,7 @@ mod tests {
         assert_eq!(center(l.forward), Target::Forward);
         assert_eq!(center(l.reload), Target::Reload);
         assert_eq!(center(l.address), Target::Address);
+        assert_eq!(center(l.menu), Target::Menu);
         assert_eq!(center(l.page), Target::Page);
         assert_eq!(l.hit(799, 5), Target::Nothing);
     }

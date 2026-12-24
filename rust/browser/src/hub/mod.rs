@@ -90,6 +90,9 @@ pub enum HubEvent {
     Opened(u64),
     /// A page closed its view.
     Closed(u64),
+    /// A download began or moved on.
+    Download(Box<Hub_DownloadState>),
+    DownloadRemoved(u64),
     /// The user asked for the menu of something in a page.
     ContextMenu(u64, Box<WebView_ContextMenuRequest>),
     /// The engine copied or cut this text.
@@ -273,6 +276,21 @@ impl hub_client::Stub for State {
         Ok(())
     }
 
+    fn download_added(&mut self, message: from_hub::DownloadAdded) -> Result<(), Misbehavior> {
+        self.events.push(HubEvent::Download(Box::new(message.download)));
+        Ok(())
+    }
+
+    fn download_updated(&mut self, message: from_hub::DownloadUpdated) -> Result<(), Misbehavior> {
+        self.events.push(HubEvent::Download(Box::new(message.download)));
+        Ok(())
+    }
+
+    fn download_removed(&mut self, message: from_hub::DownloadRemoved) -> Result<(), Misbehavior> {
+        self.events.push(HubEvent::DownloadRemoved(message.id));
+        Ok(())
+    }
+
     fn view_request_context_menu(
         &mut self,
         message: from_hub::ViewRequestContextMenu,
@@ -387,6 +405,20 @@ impl hub_client::Stub for State {
     }
 }
 
+/// The engine saves into `$XDG_DOWNLOAD_DIR` or else the home folder's `Downloads`, and saves nothing when
+/// that folder is missing.
+fn make_download_folder() {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let folder = set("XDG_DOWNLOAD_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| set("HOME").map(|home| std::path::Path::new(&home).join("Downloads")));
+    if let Some(folder) = folder
+        && let Err(error) = std::fs::create_dir_all(&folder)
+    {
+        eprintln!("browser: cannot make the download folder: {error}");
+    }
+}
+
 /// Refuses a hub of another release before anything is said to it.
 fn check_release(path: &str) -> Result<(), Error> {
     let output = Command::new(path)
@@ -411,6 +443,7 @@ pub struct Hub {
 impl Hub {
     pub fn start(path: &str, extra_arguments: &[String], prefers_dark: bool) -> Result<Self, Error> {
         check_release(path)?;
+        make_download_folder();
         let (ours, theirs) = UnixStream::pair()?;
         let fd = theirs.as_raw_fd();
         let mut command = Command::new(path);

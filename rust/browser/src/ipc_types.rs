@@ -336,3 +336,82 @@ impl Encode for WebView_ContextMenuRequest {
         Err(EncodeError::InvalidValue("the UI sends no context menu"))
     }
 }
+
+/// Reads past the `URL::BlobURLEntry` of a `blob:` address, so that a file a page made itself can be listed:
+/// whether it is a blob, the blob's token, and the origin of the page. The origin of a sandboxed page is
+/// opaque and is not read.
+fn skip_blob_entry(decoder: &mut Decoder<'_>) -> Result<(), DecodeError> {
+    fn skip_host(decoder: &mut Decoder<'_>) -> Result<(), DecodeError> {
+        // The variant of `URL::Host`: IPv4, IPv6, a domain, an opaque host.
+        match u8::decode(decoder)? {
+            0 => u32::decode(decoder).map(drop),
+            1 => ByteString::decode(decoder).map(drop),
+            2 | 3 => Utf8String::decode(decoder).map(drop),
+            _ => Err(DecodeError::InvalidValue("kind of host")),
+        }
+    }
+    if bool::decode(decoder)? {
+        u64::decode(decoder)?; // token
+    }
+    if bool::decode(decoder)? {
+        return Err(DecodeError::InvalidValue("opaque origin"));
+    }
+    Option::<Utf8String>::decode(decoder)?; // scheme
+    skip_host(decoder)?;
+    Option::<u16>::decode(decoder)?; // port
+    if bool::decode(decoder)? {
+        skip_host(decoder)?; // domain
+    }
+    Ok(())
+}
+
+/// The leading part of `Hub::DownloadState`, up to the last field that is read; the order is that of the
+/// declaration in HubClient.ipc, which gen_bindings.py pins.
+#[allow(non_camel_case_types)]
+pub struct Hub_DownloadState {
+    pub id: u64,
+    pub destination: Vec<u8>,
+    /// `WebView::FileDownloader::DownloadStatus`: running, paused, completed, canceled, failed.
+    pub status: u8,
+    pub downloaded_size: u64,
+    pub total_size: Option<u64>,
+    pub error: Option<String>,
+    pub can_retry: bool,
+    pub bytes_per_second: Option<u64>,
+}
+
+impl Decode for Hub_DownloadState {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let id = u64::decode(decoder)?;
+        u8::decode(decoder)?; // is_private
+        Utf8String::decode(decoder)?; // url
+        if bool::decode(decoder)? {
+            skip_blob_entry(decoder)?;
+        }
+        let destination = ByteString::decode(decoder)?.0;
+        let status = u8::decode(decoder)?;
+        let downloaded_size = u64::decode(decoder)?;
+        let total_size = Option::<u64>::decode(decoder)?;
+        let error = Option::<Utf8String>::decode(decoder)?
+            .map(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        bool::decode(decoder)?; // can_resume
+        let can_retry = bool::decode(decoder)?;
+        let bytes_per_second = Option::<u64>::decode(decoder)?;
+        Ok(Self {
+            id,
+            destination,
+            status,
+            downloaded_size,
+            total_size,
+            error,
+            can_retry,
+            bytes_per_second,
+        })
+    }
+}
+
+impl Encode for Hub_DownloadState {
+    fn encode(&self, _: &mut Encoder) -> Result<(), EncodeError> {
+        Err(EncodeError::InvalidValue("the UI sends no download state"))
+    }
+}
