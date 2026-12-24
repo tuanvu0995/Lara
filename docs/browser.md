@@ -17,9 +17,10 @@ browser  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers,
 
 | Path | Content |
 |---|---|
-| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, load errors, the hub's release check |
-| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), and the clipboard (`clipboard.rs`) |
+| `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, load errors, the hub's release check |
+| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`) and the menus (`menus.rs`) |
 | `rust/browser/src/chrome.rs` | draws the tab strip, the toolbar and the views that stand in place of a page |
+| `rust/browser/src/popup.rs` | draws what floats over the window: the menus |
 | `rust/browser/src/gfx.rs`, `theme.rs` | the system's drawing library (`gui/gfx.c`, `gui/icons12.c`) and design tokens (`theme_tokens.rs`) |
 | `rust/browser/src/platform/` | the `Window` trait and its X11 form |
 | `rust/browser/src/hub/` | the connection to `ladybird-hub` and the shared bitmaps |
@@ -104,6 +105,23 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 | Alt+Left, Alt+Right | back, forward |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 
+**Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
+press outside only closes). A row is there only when what it does works.
+
+| On | Rows |
+|---|---|
+| a page | Back, Forward (dimmed when there is nowhere to go), Reload, Select all |
+| a link | Open in new tab (not for `javascript:` and the like), Copy link |
+| a picture | Open in new tab. A picture that is a link gets the link's menu |
+| selected text | Copy, Select all |
+| a text field of a page | Cut, Copy (dimmed without a selection), Paste, Select all |
+| the address field | Cut, Copy, Paste, Paste and open, Select all |
+| a tab | Reload, Close, Close other tabs |
+
+The drawn "Copy picture" is left out: the clipboard holds text only. The engine finds out what was clicked;
+of its description the browser reads the kind, whether there is a selection or a text field, and the first
+address (`ipc_types.rs`).
+
 **Clipboard**: text only. In a page the engine acts on the keys itself; it hands what was copied to the
 browser and asks for the text when it pastes. A script that reads the clipboard by itself is refused. A text
 larger than one X request takes (some hundred kilobytes) is cut when it is offered to other programs, and one
@@ -150,7 +168,7 @@ adds width x height x 4 bytes). The stripped binary is 0.9 MB. With a page that 
 ## Not done
 
 - Search, history list, bookmarks, downloads, find in page, zoom, settings, private tabs, favicons.
-- Pictures and other data on the clipboard, context menu, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
+- Pictures and other data on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
   focus ring traversal with Tab in the chrome.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.
 - Drag and drop, touch, selection by dragging in the address field.

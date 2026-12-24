@@ -1,0 +1,287 @@
+//! The browser's menus: which rows each one has, where it stands, and what the pointer and the arrow keys
+//! choose. A row appears only when what it does works.
+
+use crate::address;
+use crate::layout::Rect;
+
+pub const WIDTH: i32 = 184;
+pub const ROW_H: i32 = 22;
+/// The space above the first row and under the last one, inside the border.
+const PAD_Y: i32 = 4;
+/// A separator: a 1 px line with this space above and under it.
+const SEPARATOR_GAP: i32 = 4;
+const SEPARATOR_H: i32 = 2 * SEPARATOR_GAP + 1;
+const BORDER: i32 = 1;
+
+/// What a row does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    Back,
+    Forward,
+    Reload,
+    SelectAll,
+    Cut,
+    Copy,
+    Paste,
+    PasteAndOpen,
+    OpenInNewTab(String),
+    CopyText(String),
+    /// The tab commands name the tab by its view.
+    ReloadTab(u64),
+    CloseTab(u64),
+    CloseOtherTabs(u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Item {
+        label: &'static str,
+        shortcut: &'static str,
+        command: Command,
+        enabled: bool,
+    },
+    Separator,
+}
+
+fn item(label: &'static str, shortcut: &'static str, command: Command) -> Row {
+    Row::Item {
+        label,
+        shortcut,
+        command,
+        enabled: true,
+    }
+}
+
+fn enabled_if(enabled: bool, mut row: Row) -> Row {
+    if let Row::Item { enabled: own, .. } = &mut row {
+        *own = enabled;
+    }
+    row
+}
+
+fn select_all() -> Row {
+    item("Select all", "Ctrl+A", Command::SelectAll)
+}
+
+/// Whether a link may be opened by the browser itself: a `javascript:` link, for one, may not.
+fn opens(url: &str) -> bool {
+    address::to_url(url).is_some()
+}
+
+pub fn page(can_go_back: bool, can_go_forward: bool) -> Vec<Row> {
+    vec![
+        enabled_if(can_go_back, item("Back", "Alt+Left", Command::Back)),
+        enabled_if(can_go_forward, item("Forward", "Alt+Right", Command::Forward)),
+        item("Reload", "Ctrl+R", Command::Reload),
+        Row::Separator,
+        select_all(),
+    ]
+}
+
+pub fn link(url: &str) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if opens(url) {
+        rows.push(item("Open in new tab", "", Command::OpenInNewTab(url.to_owned())));
+        rows.push(Row::Separator);
+    }
+    rows.push(item("Copy link", "", Command::CopyText(url.to_owned())));
+    rows
+}
+
+/// Empty when the browser can do nothing with the picture.
+pub fn picture(url: &str) -> Vec<Row> {
+    if !opens(url) {
+        return Vec::new();
+    }
+    vec![item("Open in new tab", "", Command::OpenInNewTab(url.to_owned()))]
+}
+
+/// Text that is selected in a page and cannot be edited.
+pub fn selection() -> Vec<Row> {
+    vec![
+        item("Copy", "Ctrl+C", Command::Copy),
+        Row::Separator,
+        select_all(),
+    ]
+}
+
+fn editing(selected: bool) -> Vec<Row> {
+    vec![
+        enabled_if(selected, item("Cut", "Ctrl+X", Command::Cut)),
+        enabled_if(selected, item("Copy", "Ctrl+C", Command::Copy)),
+        item("Paste", "Ctrl+V", Command::Paste),
+    ]
+}
+
+/// A text field of a page.
+pub fn field(selected: bool) -> Vec<Row> {
+    let mut rows = editing(selected);
+    rows.extend([Row::Separator, select_all()]);
+    rows
+}
+
+/// The address field.
+pub fn address_field(selected: bool) -> Vec<Row> {
+    let mut rows = editing(selected);
+    rows.extend([
+        item("Paste and open", "", Command::PasteAndOpen),
+        Row::Separator,
+        select_all(),
+    ]);
+    rows
+}
+
+pub fn tab(view: u64, other_tabs: bool) -> Vec<Row> {
+    vec![
+        item("Reload", "Ctrl+R", Command::ReloadTab(view)),
+        Row::Separator,
+        item("Close", "Ctrl+W", Command::CloseTab(view)),
+        enabled_if(
+            other_tabs,
+            item("Close other tabs", "", Command::CloseOtherTabs(view)),
+        ),
+    ]
+}
+
+/// An open menu.
+#[derive(Debug)]
+pub struct Menu {
+    pub area: Rect,
+    pub rows: Vec<Row>,
+    /// The row under the pointer or reached with the arrows.
+    pub highlight: Option<usize>,
+}
+
+fn row_height(row: &Row) -> i32 {
+    match row {
+        Row::Item { .. } => ROW_H,
+        Row::Separator => SEPARATOR_H,
+    }
+}
+
+impl Menu {
+    /// A menu whose corner is at (`x`, `y`), moved as far as needed to lie inside a window of `width` x
+    /// `height`: to the other side of the point where that fits, to the edge otherwise.
+    pub fn at(rows: Vec<Row>, x: i32, y: i32, width: i32, height: i32) -> Self {
+        let h = 2 * (PAD_Y + BORDER) + rows.iter().map(row_height).sum::<i32>();
+        let place = |start: i32, size: i32, room: i32| {
+            if start + size <= room {
+                start
+            } else if start >= size {
+                start - size
+            } else {
+                (room - size).max(0)
+            }
+        };
+        Self {
+            area: Rect {
+                x: place(x, WIDTH, width),
+                y: place(y, h, height),
+                w: WIDTH,
+                h,
+            },
+            rows,
+            highlight: None,
+        }
+    }
+
+    /// The area of each row, inside the border; a separator's is its line.
+    pub fn row_areas(&self) -> impl Iterator<Item = (Rect, &Row)> {
+        let mut y = self.area.y + BORDER + PAD_Y;
+        self.rows.iter().map(move |row| {
+            let (top, h) = match row {
+                Row::Item { .. } => (y, ROW_H),
+                Row::Separator => (y + SEPARATOR_GAP, 1),
+            };
+            y += row_height(row);
+            let area = Rect {
+                x: self.area.x + BORDER,
+                y: top,
+                w: self.area.w - 2 * BORDER,
+                h,
+            };
+            (area, row)
+        })
+    }
+
+    fn chooses(&self, index: usize) -> bool {
+        matches!(self.rows.get(index), Some(Row::Item { enabled: true, .. }))
+    }
+
+    /// The row at a point that can be chosen.
+    pub fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        let index = self.row_areas().position(|(area, _)| area.contains(x, y))?;
+        self.chooses(index).then_some(index)
+    }
+
+    /// Moves the highlight to the next row that can be chosen, down or up, around the ends.
+    pub fn step(&mut self, down: bool) {
+        let count = self.rows.len();
+        let mut index = self.highlight.unwrap_or(if down { count.saturating_sub(1) } else { 0 });
+        for _ in 0..count {
+            index = if down {
+                (index + 1) % count
+            } else {
+                (index + count - 1) % count
+            };
+            if self.chooses(index) {
+                self.highlight = Some(index);
+                return;
+            }
+        }
+    }
+
+    pub fn command(&self, index: usize) -> Option<Command> {
+        match self.rows.get(index) {
+            Some(Row::Item {
+                command,
+                enabled: true,
+                ..
+            }) => Some(command.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Menu, Row, link, page, picture};
+
+    fn labels(rows: &[Row]) -> Vec<&str> {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Item { label, .. } => Some(*label),
+                Row::Separator => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_link_the_browser_must_not_open_can_only_be_copied() {
+        assert_eq!(labels(&link("https://a.example/")), ["Open in new tab", "Copy link"]);
+        assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
+        assert!(picture("blob:x").is_empty());
+    }
+
+    #[test]
+    fn stands_inside_the_window() {
+        let menu = Menu::at(page(true, true), 10, 20, 700, 400);
+        assert_eq!((menu.area.x, menu.area.y, menu.area.w, menu.area.h), (10, 20, 184, 107));
+        let corner = Menu::at(page(true, true), 690, 390, 700, 400);
+        assert_eq!((corner.area.x, corner.area.y), (506, 283));
+    }
+
+    #[test]
+    fn chooses_only_rows_that_work() {
+        let mut menu = Menu::at(page(false, false), 0, 0, 700, 400);
+        assert_eq!(menu.row_at(20, 6), None, "Back is dimmed");
+        assert_eq!(menu.row_at(20, 5 + 2 * 22 + 1), Some(2));
+        menu.step(true);
+        assert_eq!(menu.highlight, Some(2));
+        menu.step(true);
+        menu.step(true);
+        assert_eq!(menu.command(menu.highlight.unwrap()), Some(Command::Reload));
+        menu.step(false);
+        assert_eq!(menu.command(menu.highlight.unwrap()), Some(Command::SelectAll));
+    }
+}

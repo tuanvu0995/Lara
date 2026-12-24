@@ -10,6 +10,7 @@ mod input;
 #[allow(clippy::enum_variant_names)]
 mod ipc_types;
 mod platform;
+mod popup;
 mod theme;
 
 use platform::x11::X11Window;

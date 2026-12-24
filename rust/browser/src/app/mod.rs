@@ -16,10 +16,13 @@ use crate::hub::{Hub, HubEvent};
 use crate::input::{self, Pointer};
 use crate::ipc_types::Web_MouseEvent_Type as Pointing;
 use crate::platform::Window;
+use crate::popup;
 use crate::theme::{METRICS, Theme};
 
 mod clipboard;
+mod menus;
 
+use browser_core::menu::Menu;
 use clipboard::{Edit, Reader};
 
 type Error = Box<dyn std::error::Error>;
@@ -51,6 +54,9 @@ pub struct App<W: Window> {
     held: Option<Button>,
     clicks: ClickCounter,
     clipboard_readers: Vec<Reader>,
+    menu: Option<Menu>,
+    /// Where the pointer was last.
+    pointer: (i32, i32),
     click_count: i32,
     focused: bool,
     title: String,
@@ -75,6 +81,8 @@ impl<W: Window> App<W> {
             held: None,
             clicks: ClickCounter::default(),
             clipboard_readers: Vec::new(),
+            menu: None,
+            pointer: (0, 0),
             click_count: 1,
             focused: true,
             title: String::new(),
@@ -165,6 +173,7 @@ impl<W: Window> App<W> {
         let Some(view) = self.view() else {
             return Ok(());
         };
+        self.close_menu();
         if previous != Some(view) {
             if let Some(previous) = previous.filter(|&id| self.hub.view(id).is_some()) {
                 self.hub.hide(previous)?;
@@ -230,6 +239,22 @@ impl<W: Window> App<W> {
             Some(view) => self.hub.set_focus(view, self.focused),
             None => Ok(()),
         }
+    }
+
+    fn tab_index(&self, view: u64) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.view == view)
+    }
+
+    fn reload_tab(&mut self, view: u64) -> Result<(), Error> {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
+            return Ok(());
+        };
+        if !tab.used {
+            return Ok(());
+        }
+        tab.failed = None;
+        tab.load_started = Some(Instant::now());
+        self.hub.reload(view)
     }
 
     /// Reload, or stop when the page is loading.
@@ -307,6 +332,7 @@ impl<W: Window> App<W> {
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
             Event::Resize { .. } => {
+                self.close_menu();
                 self.relayout();
                 if let Some(view) = self.view() {
                     self.hub.resize(view, self.page_size())?;
@@ -314,11 +340,21 @@ impl<W: Window> App<W> {
             }
             Event::Focus(focused) => {
                 self.focused = focused;
+                if !focused {
+                    self.close_menu();
+                }
                 if let Some(view) = self.view() {
                     self.hub.set_focus(view, focused && self.editing.is_none())?;
                 }
             }
-            Event::PointerMove { x, y, modifiers } => self.pointer_moved(x, y, modifiers)?,
+            Event::PointerMove { x, y, modifiers } => {
+                self.pointer = (x, y);
+                if self.menu.is_some() {
+                    self.menu_move(x, y);
+                } else {
+                    self.pointer_moved(x, y, modifiers)?;
+                }
+            }
             Event::PointerButton {
                 x,
                 y,
@@ -327,7 +363,10 @@ impl<W: Window> App<W> {
                 modifiers,
                 time_ms,
             } => {
-                if pressed {
+                self.pointer = (x, y);
+                if pressed && self.menu.is_some() {
+                    self.menu_press(x, y, button)?;
+                } else if pressed {
                     self.click_count = self.clicks.press(button, x, y, time_ms);
                     self.pressed(x, y, button, modifiers)?;
                 } else if self.held == Some(button) {
@@ -341,7 +380,7 @@ impl<W: Window> App<W> {
                 dx,
                 dy,
                 modifiers,
-            } => match self.layout.hit(x, y) {
+            } if self.menu.is_none() => match self.layout.hit(x, y) {
                 Target::Page if self.cover() == PageCover::None => {
                     self.send_pointer(Pointing::MouseWheel, x, y, None, modifiers, (dx, dy))?;
                 }
@@ -350,6 +389,12 @@ impl<W: Window> App<W> {
                 }
                 _ => {}
             },
+            Event::Wheel { .. } => self.close_menu(),
+            Event::Key { key, pressed, .. } if self.menu.is_some() => {
+                if pressed {
+                    self.menu_key(key)?;
+                }
+            }
             Event::Key {
                 key,
                 pressed,
@@ -424,6 +469,8 @@ impl<W: Window> App<W> {
                 }
             },
             (Target::Tab(index) | Target::CloseTab(index), Button::Middle) => self.close_tab(index)?,
+            (Target::Tab(index) | Target::CloseTab(index), Button::Right) => self.tab_menu(index, x, y),
+            (Target::Address, Button::Right) => self.address_menu(x, y)?,
             (Target::CloseTab(index), Button::Left) => self.close_tab(index)?,
             (Target::Tab(index), Button::Left) => self.select(|tabs| tabs.activate(index))?,
             (Target::NewTab, Button::Left) => self.new_tab()?,
@@ -537,6 +584,7 @@ impl<W: Window> App<W> {
                 self.check_failure(view);
                 self.dirty = true;
             }
+            HubEvent::ContextMenu(view, request) => self.page_menu(view, *request),
             HubEvent::SetClipboard(text) => self.window.set_clipboard(&text),
             HubEvent::ReadClipboard { request, item } => {
                 self.read_clipboard(Reader::Hub { request, item });
@@ -668,6 +716,9 @@ impl<W: Window> App<W> {
         let mut painter = Painter::new(&mut self.canvas, width, height);
         chrome.draw_bars(&mut painter);
         chrome.draw_over_page(&mut painter, cover, progress, link);
+        if let Some(menu) = &self.menu {
+            popup::draw_menu(&mut painter, self.theme, menu);
+        }
         self.window.present(&self.canvas, width, height);
 
         // The page's title alone; the program's name only while there is none yet.

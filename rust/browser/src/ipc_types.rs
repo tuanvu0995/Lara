@@ -212,6 +212,15 @@ pub enum WebView_Application_ClipboardType {
     Selection,
 }
 
+/// `Web::Clipboard::PasteMode`.
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub enum Web_Clipboard_PasteMode {
+    AllMimeTypes,
+    PlainTextOnly,
+}
+
 /// `Web::Clipboard::SystemClipboardItem`: representations of one thing, each a type name and its data. Only
 /// data held in memory is read or written; a representation that names a file fails the item.
 #[allow(non_camel_case_types)]
@@ -262,5 +271,68 @@ impl Decode for Web_Clipboard_SystemClipboardItem {
             ));
         }
         Ok(Self(representations))
+    }
+}
+
+/// `WebView::ContextMenuKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextKind {
+    Page,
+    Link,
+    Image,
+    Media,
+}
+
+/// The part of `WebView::ContextMenuRequest` that a menu needs. The request carries descriptions of whole
+/// navigations; only the address at the head of the first one is read, and what follows is left.
+#[allow(non_camel_case_types)]
+pub struct WebView_ContextMenuRequest {
+    pub kind: ContextKind,
+    pub editable: bool,
+    pub selected: bool,
+    pub link: Option<String>,
+    pub picture: Option<String>,
+}
+
+impl Decode for WebView_ContextMenuRequest {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let kind = match u8::decode(decoder)? {
+            0 => ContextKind::Page,
+            1 => ContextKind::Link,
+            2 => ContextKind::Image,
+            3 => ContextKind::Media,
+            _ => return Err(DecodeError::InvalidValue("context menu kind")),
+        };
+        let _position = (i32::decode(decoder)?, i32::decode(decoder)?);
+        let editable = bool::decode(decoder)?;
+        let selected = Option::<Utf8String>::decode(decoder)?.is_some_and(|text| !text.as_bytes().is_empty());
+        let mut request = Self {
+            kind,
+            editable,
+            selected,
+            link: None,
+            picture: None,
+        };
+        // A dictionary lookup, which only macOS makes, is not decoded: nothing after it can be read.
+        if bool::decode(decoder)? {
+            return Ok(request);
+        }
+        let _lookup_position = (i32::decode(decoder)?, i32::decode(decoder)?);
+        Option::<Utf16String>::decode(decoder)?; // misspelled_word
+        Vec::<Utf16String>::decode(decoder)?; // spelling_guesses
+        bool::decode(decoder)?; // makes_link_to_highlight
+        bool::decode(decoder)?; // can_inspect_element
+        if bool::decode(decoder)? {
+            request.link = Some(URL_URL::decode(decoder)?.0);
+        } else if bool::decode(decoder)? {
+            request.picture = Some(URL_URL::decode(decoder)?.0);
+        }
+        Ok(request)
+    }
+}
+
+impl Encode for WebView_ContextMenuRequest {
+    fn encode(&self, _: &mut Encoder) -> Result<(), EncodeError> {
+        Err(EncodeError::InvalidValue("the UI sends no context menu"))
     }
 }

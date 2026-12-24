@@ -53,6 +53,10 @@ SEND = {
     "view_enqueue_mouse_event",
     "view_enqueue_key_event",
     "release_backing_store",
+    "view_copy_selection",
+    "view_cut_selection",
+    "view_paste",
+    "view_select_all",
     "view_answer",
     "answer_clipboard_text",
     "answer_clipboard_item",
@@ -86,6 +90,7 @@ RECEIVE = {
     "app_read_clipboard_text": 2,
     "app_read_clipboard_item": 1,
     "view_request_paste_confirmation": 2,
+    "view_request_context_menu": 2,
 }
 
 # Responses: message name -> how many leading fields to decode.
@@ -97,6 +102,7 @@ HAND_WRITTEN = {
     "Hub::InitialState",
     "Hub::UIInfo",
     "Web::Clipboard::SystemClipboardItem",
+    "WebView::ContextMenuRequest",
 }
 
 

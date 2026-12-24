@@ -4,6 +4,7 @@
 use browser_core::event::{Key, Modifiers};
 
 use super::{App, Error};
+use crate::chrome::PageCover;
 use crate::ipc_types::hub_server::messages as to_hub;
 use crate::ipc_types::*;
 use crate::platform::Window;
@@ -60,6 +61,23 @@ impl<W: Window> App<W> {
             self.window.set_clipboard(&text);
         }
         self.dirty = true;
+    }
+
+    /// Does `edit` in the shown page, for the rows of its menu. The keys need no help: the engine acts on
+    /// Ctrl+C, X, V and A itself.
+    pub(super) fn edit_page(&mut self, edit: Edit) -> Result<(), Error> {
+        let Some(view_id) = self.view().filter(|_| self.cover() == PageCover::None) else {
+            return Ok(());
+        };
+        match edit {
+            Edit::Cut => self.hub.send(to_hub::ViewCutSelection { view_id }),
+            Edit::Copy => self.hub.send(to_hub::ViewCopySelection { view_id }),
+            Edit::Paste => self.hub.send(to_hub::ViewPaste {
+                view_id,
+                paste_mode: Web_Clipboard_PasteMode::PlainTextOnly,
+            }),
+            Edit::SelectAll => self.hub.send(to_hub::ViewSelectAll { view_id }),
+        }
     }
 
     pub(super) fn read_clipboard(&mut self, reader: Reader) {

@@ -90,6 +90,8 @@ pub enum HubEvent {
     Opened(u64),
     /// A page closed its view.
     Closed(u64),
+    /// The user asked for the menu of something in a page.
+    ContextMenu(u64, Box<WebView_ContextMenuRequest>),
     /// The engine copied or cut this text.
     SetClipboard(String),
     /// A page pastes: the clipboard is wanted, as text or as an item.
@@ -268,6 +270,15 @@ impl hub_client::Stub for State {
 
     fn view_close(&mut self, message: from_hub::ViewClose) -> Result<(), Misbehavior> {
         self.events.push(HubEvent::Closed(message.view_id));
+        Ok(())
+    }
+
+    fn view_request_context_menu(
+        &mut self,
+        message: from_hub::ViewRequestContextMenu,
+    ) -> Result<(), Misbehavior> {
+        let request = Box::new(message.request);
+        self.events.push(HubEvent::ContextMenu(message.view_id, request));
         Ok(())
     }
 
