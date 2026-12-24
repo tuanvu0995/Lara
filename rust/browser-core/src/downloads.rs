@@ -88,7 +88,7 @@ impl Job {
                 } else {
                     error
                 };
-                // Once it has failed, the engine may give what arrived as the size.
+                // A size that is not larger than what arrived is not the file's (see `Jobs::update`).
                 let size = match self.total {
                     Some(total) if total > self.received => of_total(),
                     _ => size(self.received),
@@ -135,12 +135,19 @@ pub struct Jobs(Vec<Job>);
 
 impl Jobs {
     /// Takes the engine's latest word about a download.
-    pub fn update(&mut self, job: Job) {
+    pub fn update(&mut self, mut job: Job) {
         if job.status == Status::Stopped {
             return self.remove(job.id);
         }
         match self.0.iter_mut().find(|known| known.id == job.id) {
-            Some(known) => *known = job,
+            Some(known) => {
+                // Once a download has failed, the engine may give what arrived as the size, or none. The
+                // size it named before stands.
+                if job.status == Status::Failed && job.total.is_none_or(|total| total <= job.received) {
+                    job.total = known.total.or(job.total);
+                }
+                *known = job;
+            }
             None => self.0.insert(0, job),
         }
     }
@@ -311,6 +318,20 @@ mod tests {
         failed.error = Some("Unable to download file: Connection lost".to_owned());
         failed.total = Some(failed.received);
         assert_eq!(failed.detail(), ("Connection lost".into(), "1.2G".into()));
+    }
+
+    #[test]
+    fn a_failed_download_keeps_the_size_named_while_it_ran() {
+        let mut jobs = Jobs::default();
+        jobs.update(job(1, Status::Running));
+        let mut failed = job(1, Status::Failed);
+        failed.total = Some(failed.received);
+        jobs.update(failed.clone());
+        let detail = |jobs: &Jobs| jobs.iter().next().map(|job| job.detail().1);
+        assert_eq!(detail(&jobs), Some("1.2G of 2.9G".into()));
+        failed.total = None;
+        jobs.update(failed);
+        assert_eq!(detail(&jobs), Some("1.2G of 2.9G".into()));
     }
 
     #[test]

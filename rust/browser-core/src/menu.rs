@@ -93,7 +93,7 @@ pub fn link(url: &str) -> Vec<Row> {
     }
     rows.push(item("Copy link", "", Command::CopyText(url.to_owned())));
     if opens(url) {
-        rows.push(item("Save link as...", "", Command::Save(url.to_owned())));
+        rows.push(item("Save link", "", Command::Save(url.to_owned())));
     }
     rows
 }
@@ -106,7 +106,7 @@ pub fn picture(url: &str) -> Vec<Row> {
     vec![
         item("Open in new tab", "", Command::OpenInNewTab(url.to_owned())),
         Row::Separator,
-        item("Save picture as...", "", Command::Save(url.to_owned())),
+        item("Save picture", "", Command::Save(url.to_owned())),
     ]
 }
 
@@ -295,7 +295,7 @@ mod tests {
     fn a_link_the_browser_must_not_open_can_only_be_copied() {
         assert_eq!(
             labels(&link("https://a.example/")),
-            ["Open in new tab", "Copy link", "Save link as..."]
+            ["Open in new tab", "Copy link", "Save link"]
         );
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());

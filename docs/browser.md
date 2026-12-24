@@ -121,7 +121,8 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 
 **Downloads** (the menu button, or Ctrl+J; a 320 px list under the button, newest first). Each job shows its
-name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red. Its button
+name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red, and how far it
+got ("12.0M of 36.2M" when the size is known). Its button
 stops a running download or tries a failed one again. Files are saved without a question into
 `$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates.
 
@@ -156,14 +157,15 @@ press outside only closes). A row is there only when what it does works.
 | On | Rows |
 |---|---|
 | a page | Back, Forward (dimmed when there is nowhere to go), Reload, Select all |
-| a link | Open in new tab, Copy link, Save link as... (only Copy link for `javascript:` and the like) |
-| a picture | Open in new tab, Save picture as... A picture that is a link gets the link's menu |
+| a link | Open in new tab, Copy link, Save link (only Copy link for `javascript:` and the like) |
+| a picture | Open in new tab, Save picture. A picture that is a link gets the link's menu |
 | selected text | Copy, Select all |
 | a text field of a page | Cut, Copy (dimmed without a selection), Paste, Select all |
 | the address field | Cut, Copy, Paste, Paste and open, Select all |
 | a tab | Reload, Close, Close other tabs |
 
-"Save ... as..." saves into the download folder without asking: there is no file dialog yet. The drawn
+"Save link" and "Save picture" save into the download folder without asking. The design words them "Save ...
+as...", which waits for a file dialog. The drawn
 "Copy picture" is left out: the clipboard holds text only. The engine finds out what was clicked;
 of its description the browser reads the kind, whether there is a selection or a text field, and the first
 address (`ipc_types.rs`).
@@ -177,7 +179,8 @@ that its owner sends in pieces (INCR) is not taken. The middle-button selection 
 
 - From the top of the content: the tab strip is 22 px and a 1 px line (at y 22, also under the shown tab), the
   toolbar 28 px and a 1 px line (at y 51), the page starts at y 52. The address field is at y 27 to 46, its
-  marks and text 8 px inside its border. Icons of the bars are the 10 px forms.
+  marks and text 8 px inside its border. Icons of the bars are the 10 px forms,
+  except `globe` and `rotr` (reload, and retry in the downloads list), which are the system's 12 px ones.
 
 - The chrome is drawn into a pixel buffer by the system's drawing library, with the generated design tokens,
   so it looks like the rest of the system. The toolkit (`rust/senkit`) is not reused: it is `no_std` and

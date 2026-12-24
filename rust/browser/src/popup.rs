@@ -9,7 +9,7 @@ use crate::gfx::{self, BODY, Painter, SMALL};
 use crate::theme::{self, Theme};
 
 pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
-    painter.boxed(menu.area, 0, t.bg, t.line);
+    painter.boxed(menu.area, 0, t.menu_bg, t.line);
     for (index, (area, row)) in menu.row_areas().enumerate() {
         let Row::Item {
             label,
@@ -42,7 +42,7 @@ pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
 }
 
 pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &Jobs, pointer: (i32, i32)) {
-    painter.boxed(list.area, 0, t.bg, t.line);
+    painter.boxed(list.area, 0, t.menu_bg, t.line);
     let advance = gfx::advance(SMALL);
     let cells = |width: i32| (width.max(0) / gfx::advance(BODY)) as usize;
     if list.entries.is_empty() {

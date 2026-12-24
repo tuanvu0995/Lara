@@ -43,9 +43,9 @@ impl Settings {
 const INSET: i32 = 8;
 /// The panel's name sits on the top line of its box.
 const LEGEND_H: i32 = 18;
-const ROWS_TOP: i32 = 10;
+const ROWS_TOP: i32 = 12;
 const ROW_H: i32 = 24;
-const ROWS_BOTTOM: i32 = 6;
+const ROWS_BOTTOM: i32 = 7;
 const CHOICE_W: i32 = 168;
 const CHOICE_H: i32 = 20;
 const SWITCH_W: i32 = 30;
@@ -69,7 +69,7 @@ impl Panel {
         let (x, w) = (page.x + INSET, (page.w - 2 * INSET).max(0));
         let legend = Rect {
             x: x + INSET,
-            y: page.y + INSET + 2,
+            y: page.y + INSET + 1,
             w: (w - 2 * INSET).max(0),
             h: LEGEND_H,
         };
@@ -134,6 +134,8 @@ mod tests {
             w: 718,
             h: 381,
         });
+        assert_eq!((panel.legend.y, panel.frame.y, panel.frame.h), (61, 70, 67));
+        assert_eq!((panel.search_row.y, panel.reopen_row.y), (82, 106));
         assert_eq!(panel.search.x + panel.search.w, 701);
         assert_eq!(panel.reopen.y, panel.search.y + 26);
         assert!(panel.frame.y + panel.frame.h > panel.reopen_row.y + panel.reopen_row.h);

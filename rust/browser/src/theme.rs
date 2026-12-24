@@ -46,6 +46,8 @@ pub const METRICS: Metrics = Metrics {
 pub struct Theme {
     pub dark: bool,
     pub bg: u32,
+    /// Behind the menus and the downloads list: the design gives them the color of the bars.
+    pub menu_bg: u32,
     pub surface: u32,
     pub line: u32,
     pub text: u32,
@@ -71,6 +73,7 @@ macro_rules! theme {
 pub const DARK: Theme = theme!(
     true,
     bg = DS_DARK_BG,
+    menu_bg = DS_DARK_BAR_BG,
     surface = DS_DARK_SURFACE,
     line = DS_DARK_LINE,
     text = DS_DARK_TEXT,
@@ -90,6 +93,7 @@ pub const DARK: Theme = theme!(
 pub const LIGHT: Theme = theme!(
     false,
     bg = DS_LIGHT_BG,
+    menu_bg = DS_LIGHT_BAR_BG,
     surface = DS_LIGHT_SURFACE,
     line = DS_LIGHT_LINE,
     text = DS_LIGHT_TEXT,
