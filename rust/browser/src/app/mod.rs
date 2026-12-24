@@ -773,7 +773,8 @@ impl<W: Window> App<W> {
             .map_or(0, |view| view.step.percent());
         let link = view
             .and_then(|view| view.hovered_link.as_deref())
-            .filter(|_| cover == PageCover::None);
+            // Not under an open menu or list: the pointer is no longer on the page.
+            .filter(|_| cover == PageCover::None && self.menu.is_none() && !self.downloads.open);
         let mut painter = Painter::new(&mut self.canvas, width, height);
         chrome.draw_bars(&mut painter);
         chrome.draw_over_page(&mut painter, cover, progress, link);

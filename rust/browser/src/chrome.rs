@@ -392,7 +392,7 @@ impl Chrome<'_> {
             legend.y,
             legend.h,
             name,
-            theme::TEAL,
+            t.text_teal,
         );
         let row = panel.search_row;
         painter.text(BODY, row.x, row.y, row.h, "Search engine", t.text);
