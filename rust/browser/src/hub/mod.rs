@@ -90,6 +90,13 @@ pub enum HubEvent {
     Opened(u64),
     /// A page closed its view.
     Closed(u64),
+    /// The engine copied or cut this text.
+    SetClipboard(String),
+    /// A page pastes: the clipboard is wanted, as text or as an item.
+    ReadClipboard {
+        request: u64,
+        item: bool,
+    },
 }
 
 struct State {
@@ -262,6 +269,57 @@ impl hub_client::Stub for State {
     fn view_close(&mut self, message: from_hub::ViewClose) -> Result<(), Misbehavior> {
         self.events.push(HubEvent::Closed(message.view_id));
         Ok(())
+    }
+
+    fn app_set_clipboard_text(
+        &mut self,
+        message: from_hub::AppSetClipboardText,
+    ) -> Result<(), Misbehavior> {
+        if message.r#type == WebView_Application_ClipboardType::Text {
+            let text = String::from_utf8_lossy(message.text.as_bytes()).into_owned();
+            self.events.push(HubEvent::SetClipboard(text));
+        }
+        Ok(())
+    }
+
+    fn app_insert_clipboard_item(
+        &mut self,
+        message: from_hub::AppInsertClipboardItem,
+    ) -> Result<(), Misbehavior> {
+        if let Some(text) = message.item.plain_text() {
+            self.events.push(HubEvent::SetClipboard(text));
+        }
+        Ok(())
+    }
+
+    fn app_read_clipboard_text(
+        &mut self,
+        message: from_hub::AppReadClipboardText,
+    ) -> Result<(), Misbehavior> {
+        let request = message.request_id;
+        self.events.push(HubEvent::ReadClipboard { request, item: false });
+        Ok(())
+    }
+
+    fn app_read_clipboard_item(
+        &mut self,
+        message: from_hub::AppReadClipboardItem,
+    ) -> Result<(), Misbehavior> {
+        let request = message.request_id;
+        self.events.push(HubEvent::ReadClipboard { request, item: true });
+        Ok(())
+    }
+
+    /// A page wants to read the clipboard without a paste of the user's: refused.
+    fn view_request_paste_confirmation(
+        &mut self,
+        message: from_hub::ViewRequestPasteConfirmation,
+    ) -> Result<(), Misbehavior> {
+        self.refuse(to_hub::ViewAnswer {
+            view_id: message.view_id,
+            answer_id: message.answer_id,
+            answer: false,
+        })
     }
 
     fn view_request_alert(&mut self, message: from_hub::ViewRequestAlert) -> Result<(), Misbehavior> {

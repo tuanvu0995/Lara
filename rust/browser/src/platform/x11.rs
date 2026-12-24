@@ -1,6 +1,6 @@
 //! The window on X11, through the few Xlib calls it needs, declared here (X11/Xlib.h).
 
-use std::ffi::{CString, c_char, c_int, c_long, c_uint, c_ulong};
+use std::ffi::{CString, c_char, c_int, c_long, c_uchar, c_uint, c_ulong};
 
 use browser_core::event::{Button, Event, Key, Modifiers};
 
@@ -17,6 +17,8 @@ union XEvent {
     input: XInputEvent,
     configure: XConfigureEvent,
     client: XClientMessageEvent,
+    request: XSelectionRequestEvent,
+    selection: XSelectionEvent,
     pad: [c_long; 24],
 }
 
@@ -68,6 +70,36 @@ struct XClientMessageEvent {
     message_type: XId,
     format: c_int,
     data: [c_long; 5],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XSelectionRequestEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: Handle,
+    owner: XId,
+    requestor: XId,
+    selection: XId,
+    target: XId,
+    property: XId,
+    time: c_ulong,
+}
+
+/// `XSelectionEvent`: the answer to a request.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct XSelectionEvent {
+    kind: c_int,
+    serial: c_ulong,
+    send_event: c_int,
+    display: Handle,
+    requestor: XId,
+    selection: XId,
+    target: XId,
+    property: XId,
+    time: c_ulong,
 }
 
 /// `XImage` up to the function table, which Xlib fills in.
@@ -140,7 +172,45 @@ unsafe extern "C" {
         width: c_uint,
         height: c_uint,
     ) -> c_int;
-    fn XFree(data: *mut XImage) -> c_int;
+    fn XFree(data: *mut std::ffi::c_void) -> c_int;
+    fn XSetSelectionOwner(display: Handle, selection: XId, owner: XId, time: c_ulong) -> c_int;
+    fn XConvertSelection(
+        display: Handle,
+        selection: XId,
+        target: XId,
+        property: XId,
+        requestor: XId,
+        time: c_ulong,
+    ) -> c_int;
+    fn XChangeProperty(
+        display: Handle,
+        window: XId,
+        property: XId,
+        kind: XId,
+        format: c_int,
+        mode: c_int,
+        data: *const c_uchar,
+        count: c_int,
+    ) -> c_int;
+    fn XGetWindowProperty(
+        display: Handle,
+        window: XId,
+        property: XId,
+        offset: c_long,
+        length: c_long,
+        delete: c_int,
+        wanted: XId,
+        kind: *mut XId,
+        format: *mut c_int,
+        count: *mut c_ulong,
+        remaining: *mut c_ulong,
+        data: *mut *mut c_uchar,
+    ) -> c_int;
+    fn XSendEvent(display: Handle, window: XId, propagate: c_int, mask: c_long, event: *mut XEvent) -> c_int;
+    fn XMaxRequestSize(display: Handle) -> c_long;
+    fn XSetErrorHandler(
+        handler: unsafe extern "C" fn(Handle, *mut std::ffi::c_void) -> c_int,
+    ) -> *const std::ffi::c_void;
     fn XFlush(display: Handle) -> c_int;
 }
 
@@ -155,11 +225,33 @@ const FOCUS_OUT: c_int = 10;
 const EXPOSE: c_int = 12;
 const CONFIGURE_NOTIFY: c_int = 22;
 const CLIENT_MESSAGE: c_int = 33;
+const SELECTION_REQUEST: c_int = 30;
+const SELECTION_NOTIFY: c_int = 31;
+/// The predefined atoms `ATOM` and `STRING`.
+const ATOM: XId = 4;
+const STRING: XId = 31;
 /// Keys, buttons, pointer motion, exposure, structure and focus changes.
 const EVENT_MASK: c_long = 1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 6 | 1 << 15 | 1 << 17 | 1 << 21;
 const Z_PIXMAP: c_int = 2;
 
+/// A clipboard of another program may go away while we answer it. Xlib's own handler would end the program.
+unsafe extern "C" fn ignore_error(_: Handle, _: *mut std::ffi::c_void) -> c_int {
+    0
+}
+
+struct Atoms {
+    clipboard: XId,
+    utf8: XId,
+    targets: XId,
+    /// Where an asked-for clipboard is put on our window.
+    property: XId,
+}
+
 pub struct X11Window {
+    atoms: Atoms,
+    /// The text we put on the clipboard, for those who ask.
+    owned: String,
+    received: String,
     display: Handle,
     window: XId,
     screen: c_int,
@@ -194,9 +286,20 @@ impl X11Window {
             XStoreName(display, window, c_text(title).as_ptr());
             let mut delete_message = XInternAtom(display, c"WM_DELETE_WINDOW".as_ptr(), 0);
             XSetWMProtocols(display, window, &mut delete_message, 1);
+            XSetErrorHandler(ignore_error);
+            let atom = |name: &std::ffi::CStr| XInternAtom(display, name.as_ptr(), 0);
+            let atoms = Atoms {
+                clipboard: atom(c"CLIPBOARD"),
+                utf8: atom(c"UTF8_STRING"),
+                targets: atom(c"TARGETS"),
+                property: atom(c"SENOS_CLIPBOARD"),
+            };
             XMapWindow(display, window);
             XFlush(display);
             Ok(Self {
+                atoms,
+                owned: String::new(),
+                received: String::new(),
                 display,
                 window,
                 screen,
@@ -267,11 +370,98 @@ impl X11Window {
                         }
                     })
                 }
+                SELECTION_REQUEST => {
+                    self.answer_selection(event.request);
+                    None
+                }
+                SELECTION_NOTIFY => {
+                    self.received = self.read_selection(event.selection.property);
+                    Some(Event::Clipboard)
+                }
                 CLIENT_MESSAGE => {
                     (event.client.data[0] as XId == self.delete_message).then_some(Event::Close)
                 }
                 _ => None,
             }
+        }
+    }
+}
+
+impl X11Window {
+    /// Gives our clipboard text to the program that asks for it (ICCCM 2.2).
+    fn answer_selection(&mut self, request: XSelectionRequestEvent) {
+        // A requestor of the old kind names no property: the target serves.
+        let property = if request.property == 0 {
+            request.target
+        } else {
+            request.property
+        };
+        // SAFETY: A live display; the data handed to XChangeProperty lives until the call returns.
+        unsafe {
+            let given = if request.target == self.atoms.targets {
+                let targets = [self.atoms.targets, self.atoms.utf8, STRING];
+                let data = targets.as_ptr().cast();
+                XChangeProperty(self.display, request.requestor, property, ATOM, 32, 0, data, 3);
+                true
+            } else if request.target == self.atoms.utf8 || request.target == STRING {
+                let (data, length) = (self.owned.as_ptr(), self.owned.len() as c_int);
+                let kind = request.target;
+                XChangeProperty(self.display, request.requestor, property, kind, 8, 0, data, length);
+                true
+            } else {
+                false
+            };
+            let mut answer = XEvent { pad: [0; 24] };
+            answer.selection = XSelectionEvent {
+                kind: SELECTION_NOTIFY,
+                serial: 0,
+                send_event: 1,
+                display: self.display,
+                requestor: request.requestor,
+                selection: request.selection,
+                target: request.target,
+                property: if given { property } else { 0 },
+                time: request.time,
+            };
+            XSendEvent(self.display, request.requestor, 0, 0, &mut answer);
+            XFlush(self.display);
+        }
+    }
+
+    /// The text of an answer to our own request; empty when there is none. Text so large that its owner
+    /// sends it in pieces (INCR) is not taken.
+    fn read_selection(&self, property: XId) -> String {
+        if property == 0 {
+            return String::new();
+        }
+        let (mut kind, mut format, mut count, mut remaining) = (0, 0, 0, 0);
+        let mut data: *mut c_uchar = std::ptr::null_mut();
+        // SAFETY: A live window and places for every result; `data` is freed with XFree.
+        unsafe {
+            let status = XGetWindowProperty(
+                self.display,
+                self.window,
+                property,
+                0,
+                1 << 20,
+                1,
+                0,
+                &mut kind,
+                &mut format,
+                &mut count,
+                &mut remaining,
+                &mut data,
+            );
+            if status != 0 || data.is_null() {
+                return String::new();
+            }
+            let text = if format == 8 && (kind == self.atoms.utf8 || kind == STRING) {
+                String::from_utf8_lossy(std::slice::from_raw_parts(data, count as usize)).into_owned()
+            } else {
+                String::new()
+            };
+            XFree(data.cast());
+            text
         }
     }
 }
@@ -401,9 +591,33 @@ impl Window for X11Window {
             let gc = XDefaultGC(self.display, self.screen);
             let (top, w, h) = (top as c_int, width as c_uint, rows as c_uint);
             XPutImage(self.display, self.window, gc, image, 0, top, 0, top, w, h);
-            XFree(image);
+            XFree(image.cast());
             XFlush(self.display);
         }
+    }
+
+    fn set_clipboard(&mut self, text: &str) {
+        // One request carries the whole text, so it is cut at what the server takes in one.
+        // SAFETY: A live display and window.
+        unsafe {
+            let limit = (XMaxRequestSize(self.display) as usize * 4).saturating_sub(100);
+            self.owned = text[..text.floor_char_boundary(limit)].to_owned();
+            XSetSelectionOwner(self.display, self.atoms.clipboard, self.window, 0);
+            XFlush(self.display);
+        }
+    }
+
+    fn request_clipboard(&mut self) {
+        let atoms = &self.atoms;
+        // SAFETY: A live display and window. Without an owner the server answers with no property.
+        unsafe {
+            XConvertSelection(self.display, atoms.clipboard, atoms.utf8, atoms.property, self.window, 0);
+            XFlush(self.display);
+        }
+    }
+
+    fn take_clipboard(&mut self) -> String {
+        std::mem::take(&mut self.received)
     }
 
     fn set_title(&mut self, title: &str) {

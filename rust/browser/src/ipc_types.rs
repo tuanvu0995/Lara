@@ -202,3 +202,65 @@ impl Encode for Gfx_SharedImage {
         Err(EncodeError::InvalidValue("the UI sends no frames"))
     }
 }
+
+/// `WebView::Application::ClipboardType`.
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub enum WebView_Application_ClipboardType {
+    Text,
+    Selection,
+}
+
+/// `Web::Clipboard::SystemClipboardItem`: representations of one thing, each a type name and its data. Only
+/// data held in memory is read or written; a representation that names a file fails the item.
+#[allow(non_camel_case_types)]
+pub struct Web_Clipboard_SystemClipboardItem(pub Vec<(String, Vec<u8>)>);
+
+const PLAIN_TEXT: &str = "text/plain";
+
+impl Web_Clipboard_SystemClipboardItem {
+    pub fn text(text: &str) -> Self {
+        if text.is_empty() {
+            return Self(Vec::new());
+        }
+        Self(vec![(PLAIN_TEXT.to_owned(), text.as_bytes().to_vec())])
+    }
+
+    pub fn plain_text(&self) -> Option<String> {
+        let (_, data) = self.0.iter().find(|(name, _)| name == PLAIN_TEXT)?;
+        Some(String::from_utf8_lossy(data).into_owned())
+    }
+}
+
+impl Encode for Web_Clipboard_SystemClipboardItem {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        // The count of a vector, then each name and the data as the first kind of its variant.
+        encoder.encode_size(self.0.len())?;
+        for (name, data) in &self.0 {
+            Utf8String::from(name.as_str()).encode(encoder)?;
+            0u8.encode(encoder)?;
+            ByteString(data.clone()).encode(encoder)?;
+        }
+        Ok(())
+    }
+}
+
+impl Decode for Web_Clipboard_SystemClipboardItem {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let count = decoder.decode_size()?;
+        let mut representations = Vec::new();
+        for _ in 0..count {
+            let name = Utf8String::decode(decoder)?;
+            if u8::decode(decoder)? != 0 {
+                return Err(DecodeError::InvalidValue("a file on the clipboard"));
+            }
+            let data = ByteString::decode(decoder)?;
+            representations.push((
+                String::from_utf8_lossy(name.as_bytes()).into_owned(),
+                data.0,
+            ));
+        }
+        Ok(Self(representations))
+    }
+}

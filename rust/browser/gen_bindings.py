@@ -53,6 +53,9 @@ SEND = {
     "view_enqueue_mouse_event",
     "view_enqueue_key_event",
     "release_backing_store",
+    "view_answer",
+    "answer_clipboard_text",
+    "answer_clipboard_item",
 }
 
 # Hub -> UI: message name -> how many leading fields to decode.
@@ -78,13 +81,23 @@ RECEIVE = {
     "view_request_select_dropdown": 2,
     "view_request_authentication": 2,
     "view_request_date_picker": 1,
+    "app_set_clipboard_text": 2,
+    "app_insert_clipboard_item": 1,
+    "app_read_clipboard_text": 2,
+    "app_read_clipboard_item": 1,
+    "view_request_paste_confirmation": 2,
 }
 
 # Responses: message name -> how many leading fields to decode.
 RESPONSE_FIELDS = {"initialize": 0, "create_view": 1}
 
 # Declarations replaced by hand-written types in src/ipc_types.rs.
-HAND_WRITTEN = {"Hub::ViewState", "Hub::InitialState", "Hub::UIInfo"}
+HAND_WRITTEN = {
+    "Hub::ViewState",
+    "Hub::InitialState",
+    "Hub::UIInfo",
+    "Web::Clipboard::SystemClipboardItem",
+}
 
 
 def system_theme(root):

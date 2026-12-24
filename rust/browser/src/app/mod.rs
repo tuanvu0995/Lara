@@ -18,6 +18,10 @@ use crate::ipc_types::Web_MouseEvent_Type as Pointing;
 use crate::platform::Window;
 use crate::theme::{METRICS, Theme};
 
+mod clipboard;
+
+use clipboard::{Edit, Reader};
+
 type Error = Box<dyn std::error::Error>;
 
 #[derive(Default)]
@@ -46,6 +50,7 @@ pub struct App<W: Window> {
     /// The button held since a press on the page, so that a drag stays with the page.
     held: Option<Button>,
     clicks: ClickCounter,
+    clipboard_readers: Vec<Reader>,
     click_count: i32,
     focused: bool,
     title: String,
@@ -69,6 +74,7 @@ impl<W: Window> App<W> {
             hover: Target::Nothing,
             held: None,
             clicks: ClickCounter::default(),
+            clipboard_readers: Vec::new(),
             click_count: 1,
             focused: true,
             title: String::new(),
@@ -298,6 +304,7 @@ impl<W: Window> App<W> {
     fn handle(&mut self, event: Event) -> Result<(), Error> {
         match event {
             Event::Close => self.quit = true,
+            Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
             Event::Resize { .. } => {
                 self.relayout();
@@ -482,13 +489,31 @@ impl<W: Window> App<W> {
         Ok(true)
     }
 
+    /// Loads what the address field holds, or marks it as not an address.
+    fn submit_address(&mut self) -> Result<(), Error> {
+        let Some(line) = &self.editing else {
+            return Ok(());
+        };
+        self.dirty = true;
+        match address::to_url(&line.text()) {
+            Some(url) => self.load(&url),
+            None => {
+                self.invalid_address = !line.is_empty();
+                Ok(())
+            }
+        }
+    }
+
     fn edit_key(&mut self, key: Key, modifiers: Modifiers) -> Result<(), Error> {
+        if let Some(edit) = Edit::of(key, modifiers) {
+            self.edit_line(edit);
+            return Ok(());
+        }
         let Some(line) = &mut self.editing else {
             return Ok(());
         };
         self.dirty = true;
         match key {
-            Key::Char('a' | 'A') if modifiers.ctrl => line.select_all(),
             Key::Char(c) if !modifiers.ctrl && !modifiers.alt => line.insert(c),
             Key::Backspace => line.backspace(),
             Key::Delete => line.delete(),
@@ -497,13 +522,7 @@ impl<W: Window> App<W> {
             Key::Home => line.home(),
             Key::End => line.end(),
             Key::Escape => return self.leave_address(),
-            Key::Enter => match address::to_url(&line.text()) {
-                Some(url) => return self.load(&url),
-                None => {
-                    self.invalid_address = !line.is_empty();
-                    return Ok(());
-                }
-            },
+            Key::Enter => return self.submit_address(),
             _ => return Ok(()),
         }
         self.invalid_address = false;
@@ -517,6 +536,10 @@ impl<W: Window> App<W> {
             HubEvent::Changed(view) => {
                 self.check_failure(view);
                 self.dirty = true;
+            }
+            HubEvent::SetClipboard(text) => self.window.set_clipboard(&text),
+            HubEvent::ReadClipboard { request, item } => {
+                self.read_clipboard(Reader::Hub { request, item });
             }
             HubEvent::Opened(view) => {
                 self.hub.adopt(view, self.page_size())?;

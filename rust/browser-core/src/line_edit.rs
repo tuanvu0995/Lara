@@ -43,6 +43,25 @@ impl LineEdit {
         self.all_selected = !self.text.is_empty();
     }
 
+    /// The selected text. The field selects all of its text or none.
+    pub fn selected(&self) -> Option<String> {
+        self.all_selected.then(|| self.text())
+    }
+
+    /// Removes the selection and hands it over.
+    pub fn cut(&mut self) -> Option<String> {
+        let selected = self.selected()?;
+        self.delete_selection();
+        Some(selected)
+    }
+
+    /// Types `text`, without the line breaks and other controls it may carry.
+    pub fn insert_str(&mut self, text: &str) {
+        for c in text.chars().take(Self::MAX) {
+            self.insert(c);
+        }
+    }
+
     /// Removes the selection, if any, and says whether there was one.
     fn delete_selection(&mut self) -> bool {
         let selected = std::mem::take(&mut self.all_selected);
@@ -143,6 +162,17 @@ mod tests {
         assert!(line.is_empty());
         line.select_all();
         assert!(!line.all_selected());
+    }
+
+    #[test]
+    fn cuts_the_selection_and_pastes_one_line() {
+        let mut line = LineEdit::default();
+        line.set("old");
+        assert_eq!((line.selected(), line.cut()), (None, None));
+        line.select_all();
+        assert_eq!(line.cut().as_deref(), Some("old"));
+        line.insert_str("a\r\nb\tc");
+        assert_eq!(line.text(), "abc");
     }
 
     #[test]

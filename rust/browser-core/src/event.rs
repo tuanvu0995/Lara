@@ -45,6 +45,8 @@ pub enum Event {
     /// The window system lost what was on screen.
     Redraw,
     Focus(bool),
+    /// The clipboard that was asked for is ready (`Window::take_clipboard`).
+    Clipboard,
     PointerMove {
         x: i32,
         y: i32,

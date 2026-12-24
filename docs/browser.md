@@ -18,7 +18,7 @@ browser  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers,
 | Path | Content |
 |---|---|
 | `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, load errors, the hub's release check |
-| `rust/browser/src/app.rs` | what the user's input does, and when to draw |
+| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), and the clipboard (`clipboard.rs`) |
 | `rust/browser/src/chrome.rs` | draws the tab strip, the toolbar and the views that stand in place of a page |
 | `rust/browser/src/gfx.rs`, `theme.rs` | the system's drawing library (`gui/gfx.c`, `gui/icons12.c`) and design tokens (`theme_tokens.rs`) |
 | `rust/browser/src/platform/` | the `Window` trait and its X11 form |
@@ -102,6 +102,12 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
 | Ctrl+L | edit the address; Enter loads, Escape leaves |
 | Ctrl+R, F5 | reload or stop |
 | Alt+Left, Alt+Right | back, forward |
+| Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
+
+**Clipboard**: text only. In a page the engine acts on the keys itself; it hands what was copied to the
+browser and asks for the text when it pastes. A script that reads the clipboard by itself is refused. A text
+larger than one X request takes (some hundred kilobytes) is cut when it is offered to other programs, and one
+that its owner sends in pieces (INCR) is not taken. The middle-button selection is not supported.
 
 ## Design notes
 
@@ -113,7 +119,7 @@ C++ encoder (`Hub_ViewState` depends on the order of the fields), and run the pr
   so it looks like the rest of the system. The toolkit (`rust/senkit`) is not reused: it is `no_std` and
   calls the kernel.
 - `platform::Window` is all that a window system has to provide: a size, a descriptor to wait on, events,
-  `present` and a title. A c3os window would implement it.
+  `present`, a title and a text clipboard. A c3os window would implement it.
 - The program sleeps in `poll` until the window system or the hub has something. There is no timer.
 - The X11 form sends only the band of rows that changed.
 - The hub reports no load failure, and no reason for one. An unreachable page and a refused certificate are told apart from a normal
@@ -144,7 +150,7 @@ adds width x height x 4 bytes). The stripped binary is 0.9 MB. With a page that 
 ## Not done
 
 - Search, history list, bookmarks, downloads, find in page, zoom, settings, private tabs, favicons.
-- Clipboard, context menu, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
+- Pictures and other data on the clipboard, context menu, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret,
   focus ring traversal with Tab in the chrome.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.
 - Drag and drop, touch, selection by dragging in the address field.
