@@ -6,6 +6,7 @@ pub mod address;
 pub mod event;
 pub mod layout;
 pub mod line_edit;
+pub mod load_error;
 pub mod tabs;
 pub mod text;
 pub mod version;

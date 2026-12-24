@@ -1,12 +1,16 @@
 //! The browser itself: its tabs, what the user's input does, and when to draw.
 
+use std::time::Instant;
+
 use browser_core::address::{self, Failure};
 use browser_core::event::{Button, ClickCounter, Event, Key, Modifiers};
 use browser_core::layout::{Layout, Target};
 use browser_core::line_edit::LineEdit;
+use browser_core::load_error::Reason;
 use browser_core::tabs::Tabs;
 
 use crate::chrome::{self, Chrome, PageCover, TabLabel};
+use crate::diagnose::{Answer, Diagnoser};
 use crate::gfx::Painter;
 use crate::hub::{Hub, HubEvent};
 use crate::input::{self, Pointer};
@@ -21,15 +25,21 @@ type Error = Box<dyn std::error::Error>;
 const REQUESTED: i32 = 35;
 const RECEIVED: i32 = 70;
 
+#[derive(Default)]
 struct Tab {
     view: u64,
     /// Something was loaded into it.
     used: bool,
+    /// When the load that is running, or the last one, began.
+    load_started: Option<Instant>,
+    /// The URL that failed and why, once it has been found out.
+    failed: Option<(String, Option<Reason>)>,
 }
 
 pub struct App<W: Window> {
     window: W,
     hub: Hub,
+    diagnoser: Diagnoser,
     theme: &'static Theme,
     tabs: Tabs<Tab>,
     layout: Layout,
@@ -54,6 +64,7 @@ impl<W: Window> App<W> {
         let mut app = Self {
             window,
             hub,
+            diagnoser: Diagnoser::new()?,
             theme,
             tabs: Tabs::default(),
             layout: Layout::new(width, height, 1, 0, 0, &METRICS),
@@ -92,6 +103,9 @@ impl<W: Window> App<W> {
             for event in self.hub.receive()? {
                 self.hub_event(event)?;
             }
+            for answer in self.diagnoser.answers() {
+                self.diagnosed(answer);
+            }
             if self.quit {
                 break;
             }
@@ -101,7 +115,7 @@ impl<W: Window> App<W> {
                 // Drawing may have read events into the window system's queue, where poll cannot see them.
                 continue;
             }
-            wait(&[self.window.fd(), self.hub.wake_fd()])?;
+            wait(&[self.window.fd(), self.hub.wake_fd(), self.diagnoser.wake_fd()])?;
         }
         Ok(())
     }
@@ -130,7 +144,10 @@ impl<W: Window> App<W> {
 
     fn new_tab(&mut self) -> Result<(), Error> {
         let view = self.hub.create_view(self.page_size())?;
-        self.add_tab(Tab { view, used: false })?;
+        self.add_tab(Tab {
+            view,
+            ..Tab::default()
+        })?;
         self.editing = Some(LineEdit::default());
         Ok(())
     }
@@ -184,6 +201,9 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         tab.used = true;
+        // Asked for again: what was found out about an earlier try no longer holds.
+        tab.failed = None;
+        tab.load_started = Some(Instant::now());
         let view = tab.view;
         self.leave_address()?;
         self.hub.load(view, url)
@@ -213,10 +233,14 @@ impl<W: Window> App<W> {
 
     /// Reload, or stop when the page is loading.
     fn reload_or_stop(&mut self) -> Result<(), Error> {
-        let Some(tab) = self.tabs.active() else {
+        let Some(tab) = self.tabs.active_mut() else {
             return Ok(());
         };
         let (view, used) = (tab.view, tab.used);
+        if self.hub.view(view).is_some_and(|state| !state.is_loading) {
+            tab.failed = None;
+            tab.load_started = Some(Instant::now());
+        }
         match self.hub.view(view) {
             Some(state) if state.is_loading => self.hub.stop(view),
             _ if used => self.hub.reload(view),
@@ -244,7 +268,12 @@ impl<W: Window> App<W> {
             Some(tab) => match self.hub.view(tab.view) {
                 Some(view) if view.crashed => PageCover::Stopped,
                 Some(view) => match address::failure(&view.title) {
-                    Some(Failure::Unreachable) => PageCover::Unreachable,
+                    Some(Failure::Unreachable) => PageCover::Unreachable(
+                        tab.failed
+                            .as_ref()
+                            .filter(|(url, _)| *url == view.url)
+                            .and_then(|&(_, reason)| reason),
+                    ),
                     Some(Failure::BadCertificate) => PageCover::BadCertificate,
                     None => PageCover::None,
                 },
@@ -490,10 +519,18 @@ impl<W: Window> App<W> {
         match event {
             // A frame of a hidden tab changes nothing on screen.
             HubEvent::Painted(view) => self.dirty |= self.view() == Some(view),
-            HubEvent::Changed => self.dirty = true,
+            HubEvent::Changed(view) => {
+                self.check_failure(view);
+                self.dirty = true;
+            }
             HubEvent::Opened(view) => {
                 self.hub.adopt(view, self.page_size())?;
-                self.add_tab(Tab { view, used: true })?;
+                self.add_tab(Tab {
+                    view,
+                    used: true,
+                    load_started: Some(Instant::now()),
+                    ..Tab::default()
+                })?;
             }
             HubEvent::Closed(view) => {
                 let index = self.tabs.iter().position(|tab| tab.view == view);
@@ -503,6 +540,41 @@ impl<W: Window> App<W> {
             }
         }
         Ok(())
+    }
+
+    /// Starts to find out why the page of `view` failed, once per failed URL.
+    fn check_failure(&mut self, view: u64) {
+        let Some(state) = self.hub.view(view) else {
+            return;
+        };
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
+            return;
+        };
+        if address::failure(&state.title) != Some(Failure::Unreachable) {
+            return;
+        }
+        if tab.failed.as_ref().is_some_and(|(url, _)| *url == state.url) {
+            return;
+        }
+        tab.failed = Some((state.url.clone(), None));
+        let host = address::host_name(&state.url).to_owned();
+        let elapsed = tab
+            .load_started
+            .map_or_else(Default::default, |started| started.elapsed());
+        self.diagnoser.ask(view, state.url.clone(), host, elapsed);
+    }
+
+    fn diagnosed(&mut self, answer: Answer) {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == answer.view) else {
+            return;
+        };
+        // An answer about a page that has been left is out of date.
+        if let Some((url, reason)) = &mut tab.failed
+            && *url == answer.url
+        {
+            *reason = Some(answer.reason);
+            self.dirty = true;
+        }
     }
 
     fn draw(&mut self) {

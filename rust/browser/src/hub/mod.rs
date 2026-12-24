@@ -82,7 +82,7 @@ impl View {
 /// What the application has to act on; everything else is only state to draw.
 pub enum HubEvent {
     /// Something about a view changed: title, address, loading, link under the pointer, crash.
-    Changed,
+    Changed(u64),
     /// A view has a new frame.
     Painted(u64),
     /// A page opened a view of its own, such as through `target=_blank`.
@@ -100,7 +100,7 @@ struct State {
 impl State {
     fn change(&mut self, id: u64, change: impl FnOnce(&mut View)) -> Result<(), Misbehavior> {
         change(self.views.entry(id).or_default());
-        self.events.push(HubEvent::Changed);
+        self.events.push(HubEvent::Changed(id));
         Ok(())
     }
 

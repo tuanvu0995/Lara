@@ -149,6 +149,17 @@ pub fn failure(title: &str) -> Option<Failure> {
     }
 }
 
+/// The name or number of the host of a `http(s)` URL, without user and port.
+pub fn host_name(url: &str) -> &str {
+    let authority = without_scheme(url).split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    match host.rsplit_once(':') {
+        // The colons of a bracketed IPv6 number are not a port.
+        Some((name, port)) if !port.contains(']') => name,
+        _ => host,
+    }
+}
+
 /// `url` without the `https://` or `http://` that the browser does not show.
 pub fn without_scheme(url: &str) -> &str {
     url.strip_prefix("https://")
@@ -184,7 +195,14 @@ pub fn show<'a>(url: &'a str, title: &str) -> Shown<'a> {
 
 #[cfg(test)]
 mod show_tests {
-    use super::{Security, Shown, show};
+    use super::{Security, Shown, host_name, show};
+
+    #[test]
+    fn finds_the_host_name() {
+        assert_eq!(host_name("https://user@example.com:8443/a@b"), "example.com");
+        assert_eq!(host_name("http://[::1]/x"), "[::1]");
+        assert_eq!(host_name("http://[::1]:80"), "[::1]");
+    }
 
     #[test]
     fn splits_host_and_path_and_hides_the_scheme() {

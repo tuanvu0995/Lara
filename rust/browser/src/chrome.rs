@@ -3,6 +3,7 @@
 use browser_core::address::{self, Security};
 use browser_core::layout::{Layout, Rect, Target};
 use browser_core::line_edit::LineEdit;
+use browser_core::load_error::{self, Reason};
 use browser_core::text::fit;
 
 use crate::gfx::{self, BODY, BOLD, Painter, SMALL};
@@ -23,8 +24,8 @@ pub enum PageCover {
     Empty,
     /// The page's process ended.
     Stopped,
-    /// The site did not answer.
-    Unreachable,
+    /// The site could not be reached; the reason, once it is known.
+    Unreachable(Option<Reason>),
     /// The site's certificate was refused.
     BadCertificate,
 }
@@ -261,10 +262,9 @@ impl Chrome<'_> {
             PageCover::Stopped => {
                 self.draw_message(painter, "This page stopped", "Reload it to continue", cover)
             }
-            PageCover::Unreachable => {
-                // The engine does not say why a page failed, so one text serves every reason.
-                let text = format!("No answer from {}", self.host());
-                self.draw_message(painter, "Page can't open", &text, cover);
+            PageCover::Unreachable(reason) => {
+                let (title, text) = load_error::message(reason, self.host());
+                self.draw_message(painter, title, &text, cover);
             }
             PageCover::BadCertificate => {
                 let text = format!("{} can't prove who it is", self.host());
@@ -381,7 +381,7 @@ fn not_secure(painter: &mut Painter<'_>, field: Rect, x: i32, color: u32) -> i32
 
 fn button_label(cover: PageCover) -> &'static str {
     match cover {
-        PageCover::Unreachable => "Try again",
+        PageCover::Unreachable(_) => "Try again",
         PageCover::BadCertificate => "Go back",
         _ => "Reload",
     }

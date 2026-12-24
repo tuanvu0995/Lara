@@ -2,6 +2,7 @@
 
 mod app;
 mod chrome;
+mod diagnose;
 mod gfx;
 mod hub;
 mod input;
