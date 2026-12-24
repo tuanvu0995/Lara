@@ -50,6 +50,30 @@ const CLIPBOARD_MAX: usize = 64 * 1024;
 /// The smallest size the user can drag the window to.
 const MIN_SIZE: (i32, i32) = (320, 200);
 
+/// The page every process can read (include/c3os_syscall.h, `struct c3_syspage`), up to the screen's size.
+const SYSPAGE: usize = 0x1_3F00_0000;
+
+#[repr(C)]
+struct SysPage {
+    magic: u32,
+    abi: u32,
+    timer_hz: u64,
+    realtime_offset_us: i64,
+    clock_known: u32,
+    settings_version: u32,
+    reserved: u32,
+    screen_w: i32,
+}
+
+/// The width of the strip of the window's pixels that the display server draws its frame line over: its
+/// outermost columns and its bottom row, so the content is what lies inside them (as the toolkit does). A
+/// window as wide as the screen is maximized and has no frame.
+fn frame_edge(width: i32) -> i32 {
+    // SAFETY: The kernel maps the page read-only into every process.
+    let screen = unsafe { (&raw const (*(SYSPAGE as *const SysPage)).screen_w).read_volatile() };
+    i32::from(width < screen)
+}
+
 /// `struct c3_surface`: the window's pixels, mapped into this process.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -118,6 +142,8 @@ pub struct SenosWindow {
     id: c_long,
     surface: Surface,
     events_fd: i32,
+    /// See `frame_edge`; 0 while maximized.
+    edge: i32,
     /// Events that were handed over and not yet taken.
     queue: VecDeque<Event>,
     received: String,
@@ -127,6 +153,7 @@ pub struct SenosWindow {
 }
 
 impl SenosWindow {
+    /// A window with `width` x `height` of content inside its frame.
     pub fn open(title: &str, width: i32, height: i32) -> Result<Self, String> {
         let title = c_text(title);
         let mut surface = Surface::default();
@@ -136,8 +163,8 @@ impl SenosWindow {
                 WIN_CREATE,
                 [
                     title.as_ptr() as c_long,
-                    width.into(),
-                    height.into(),
+                    (width + 2).into(),
+                    (height + 1).into(),
                     (&raw mut surface) as c_long,
                     0,
                     0,
@@ -155,13 +182,15 @@ impl SenosWindow {
         let window = Self {
             id,
             surface,
+            edge: frame_edge(surface.w),
             events_fd: events_fd as i32,
             queue: VecDeque::new(),
             received: String::new(),
             pointer: (0, 0),
             start: Instant::now(),
         };
-        window.control(CTL_MIN_SIZE, [MIN_SIZE.0.into(), MIN_SIZE.1.into(), 0, 0]);
+        let (min_w, min_h) = (MIN_SIZE.0 + 2, MIN_SIZE.1 + 1);
+        window.control(CTL_MIN_SIZE, [min_w.into(), min_h.into(), 0, 0]);
         window.control(CTL_RESIZABLE, [0; 4]);
         Ok(window)
     }
@@ -199,7 +228,8 @@ impl SenosWindow {
             ctrl: raw.mods & MOD_CTRL != 0,
             alt: raw.mods & MOD_ALT != 0,
         };
-        let (x, y) = (raw.x, raw.y);
+        // In the content's coordinates.
+        let (x, y) = (raw.x - self.edge, raw.y);
         if matches!(raw.kind, EV_MOUSE_MOVE | EV_MOUSE_DOWN | EV_MOUSE_UP) {
             self.pointer = (x, y);
         }
@@ -251,10 +281,9 @@ impl SenosWindow {
                     return None;
                 }
                 self.surface = surface;
-                Event::Resize {
-                    width: surface.w,
-                    height: surface.h,
-                }
+                self.edge = frame_edge(surface.w);
+                let (width, height) = self.size();
+                Event::Resize { width, height }
             }
             _ => return None,
         })
@@ -286,7 +315,7 @@ fn key_of(key: u32) -> Option<Key> {
 
 impl Window for SenosWindow {
     fn size(&self) -> (i32, i32) {
-        (self.surface.w, self.surface.h)
+        (self.surface.w - 2 * self.edge, self.surface.h - self.edge)
     }
 
     fn fd(&self) -> i32 {
@@ -303,20 +332,27 @@ impl Window for SenosWindow {
     fn present(&mut self, pixels: &[u32], width: i32, height: i32) {
         let Surface { px, w, h, stride, .. } = self.surface;
         // Drawn for a size the window no longer has: the resize event brings a new drawing.
-        if (width, height) != (w, h) || px == 0 || w <= 0 || h <= 0 || stride < w {
+        if (width, height) != self.size() || px == 0 || width <= 0 || height <= 0 || stride < w {
             return;
         }
-        let (row, stride) = (w as usize, stride as usize);
-        assert!(pixels.len() >= row * h as usize);
+        let (row, content, edge, stride) = (w as usize, width as usize, self.edge as usize, stride as usize);
+        assert!(pixels.len() >= content * height as usize);
         // SAFETY: The kernel mapped h rows of stride pixels at px, and nothing else holds a reference.
         let shown =
             unsafe { std::slice::from_raw_parts_mut(px as *mut u32, stride * (h as usize - 1) + row) };
-        // Copy the rows that differ, and name the band they are in.
+        // Copy the rows that differ, and name the band they are in. The strip under the frame line repeats
+        // the pixels next to it, so that nothing else shows where the line leaves it visible.
         let mut band: Option<(usize, usize)> = None;
-        for (y, new) in pixels.chunks_exact(row).take(h as usize).enumerate() {
+        let mut line = vec![0u32; row];
+        for y in 0..h as usize {
+            let start = y.min(height as usize - 1) * content;
+            let new = &pixels[start..start + content];
+            line[..edge].fill(new[0]);
+            line[edge..edge + content].copy_from_slice(new);
+            line[edge + content..].fill(new[content - 1]);
             let old = &mut shown[y * stride..y * stride + row];
-            if old != new {
-                old.copy_from_slice(new);
+            if old != line {
+                old.copy_from_slice(&line);
                 band = Some((band.map_or(y, |(top, _)| top), y));
             }
         }

@@ -70,7 +70,9 @@ cargo test --manifest-path rust/browser-core/Cargo.toml
 
 The same program, built with the `senos` feature as a static-PIE Linux program for ARM64. SenOS runs such a
 program as it is ([syscall-design.md](syscall-design.md), "Programs of other toolchains"); the window
-(`platform/senos.rs`) is made with the system's window calls. Needed on the development computer: rustup's
+(`platform/senos.rs`) is made with the system's window calls. As in the system's toolkit, the content lies inside
+the frame's line, so the window asks for 2 columns and 1 row more than it draws into; the cell of the window on
+the top bar shows the `globe` icon (`gui/compositor.c`). Needed on the development computer: rustup's
 target `aarch64-unknown-linux-musl`, the `aarch64-elf` cross compiler and the Ladybird source link of the
 build above.
 
