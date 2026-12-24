@@ -114,9 +114,10 @@ stops a running download or tries a failed one again. Files are saved without a 
 `$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates.
 
 The engine does the fetching and writes the file. It chooses the name too, and these were checked in the
-running program: a name from the server cannot leave the folder (`../../.bashrc` is saved as `.bashrc`
-inside it), an existing file is never replaced (`name (1).pdf`), a stopped or failed download leaves no file,
-and nothing downloaded is opened or run. A name that begins with a dot stays hidden. The list holds the
+running program: a name from the server cannot leave the folder, an existing file is never replaced
+(`name (1).pdf`), a stopped or failed download leaves no file, and nothing downloaded is opened or run. The
+engine keeps a leading dot, so the browser renames a finished hidden file (`../../.bashrc` ends up as
+`bashrc`), again never over another file. The list holds the
 downloads of this run; those that do not fit the window are not shown; closing the window ends the running
 ones. Not there: "Show in Files" (there is no file manager to call on Linux), pausing, clearing the list.
 

@@ -3,6 +3,23 @@
 
 use crate::layout::Rect;
 
+/// The names to give a downloaded file instead of a hidden one, so that no site can leave a file that the
+/// user does not see; in the order to try them. `None` when `name` is not hidden.
+pub fn visible_names(name: &str) -> Option<impl Iterator<Item = String>> {
+    if !name.starts_with('.') {
+        return None;
+    }
+    let visible = match name.trim_start_matches(['.', ' ']) {
+        "" => "download",
+        visible => visible,
+    };
+    let dot = visible.rfind('.').filter(|&dot| dot > 0);
+    let (stem, extension) = visible.split_at(dot.unwrap_or(visible.len()));
+    let (stem, extension) = (stem.to_owned(), extension.to_owned());
+    let numbered = (1..1000).map(move |n| format!("{stem} ({n}){extension}"));
+    Some(std::iter::once(visible.to_owned()).chain(numbered))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Running,
@@ -257,6 +274,15 @@ mod tests {
             error: None,
             can_retry: true,
         }
+    }
+
+    #[test]
+    fn a_hidden_name_is_not_kept() {
+        let first_two = |name| visible_names(name).map(|names| names.take(2).collect::<Vec<_>>());
+        assert_eq!(first_two(".bashrc"), Some(vec!["bashrc".into(), "bashrc (1)".into()]));
+        assert_eq!(first_two(".. .a.txt"), Some(vec!["a.txt".into(), "a (1).txt".into()]));
+        assert_eq!(first_two("...").map(|names| names[0].clone()), Some("download".into()));
+        assert_eq!(first_two("a.txt"), None);
     }
 
     #[test]

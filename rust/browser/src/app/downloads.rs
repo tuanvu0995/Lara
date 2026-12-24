@@ -1,5 +1,11 @@
 //! Downloads: the engine fetches and writes, the browser shows how far each one is and stops or retries it.
 
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
 use browser_core::downloads::{self, Action, Job, Jobs, List, Status};
 use browser_core::event::Button;
 
@@ -13,6 +19,30 @@ pub struct Downloads {
     pub jobs: Jobs,
     /// The list is shown.
     pub open: bool,
+    /// The names that finished downloads were renamed to.
+    renamed: HashMap<u64, String>,
+}
+
+/// Gives a hidden file a visible name, never taking one that is in use: a hard link fails on an existing
+/// name, where a rename would replace it. Returns the new name.
+fn unhide(path: &Path, name: &str) -> Option<String> {
+    let folder = path.parent()?;
+    for new in downloads::visible_names(name)? {
+        match std::fs::hard_link(path, folder.join(&new)) {
+            Ok(()) => {
+                if let Err(error) = std::fs::remove_file(path) {
+                    eprintln!("browser: cannot remove the hidden name of a download: {error}");
+                }
+                return Some(new);
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                eprintln!("browser: cannot rename a download: {error}");
+                return None;
+            }
+        }
+    }
+    None
 }
 
 impl<W: Window> App<W> {
@@ -75,8 +105,24 @@ impl<W: Window> App<W> {
             3 => Status::Stopped,
             _ => Status::Failed,
         };
-        let name = String::from_utf8_lossy(&state.destination);
-        let name = name.rsplit('/').next().unwrap_or("").to_owned();
+        let path = Path::new(OsStr::from_bytes(&state.destination));
+        let mut name = path
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+        // The engine keeps a leading dot. The finished file is renamed; a later word about the same download
+        // still names the old path, so the new name is remembered.
+        if status == Status::Done {
+            name = match self.downloads.renamed.get(&state.id) {
+                Some(new) => new.clone(),
+                None => match unhide(path, &name) {
+                    Some(new) => {
+                        self.downloads.renamed.insert(state.id, new.clone());
+                        new
+                    }
+                    None => name,
+                },
+            };
+        }
         self.downloads.jobs.update(Job {
             id: state.id,
             name,
