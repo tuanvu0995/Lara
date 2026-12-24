@@ -1,0 +1,204 @@
+//! Wire types of the hub protocol: the generated messages, and by hand the few types that the
+//! generator expects its caller to provide. Each hand-written type mirrors the C++ encoder of the
+//! same name, so these are the part that can break silently when Ladybird is updated.
+
+use libipc_rust::wire::{ByteString, File, Utf8String, Utf16String};
+use libipc_rust::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
+
+include!(concat!(env!("OUT_DIR"), "/ipc.rs"));
+
+/// `Gfx::SystemTheme`, built from Ladybird's default theme.
+pub const SYSTEM_THEME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/system_theme.bin"));
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Encode, Decode)]
+pub struct Web_DevicePixels(pub i32);
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Encode, Decode)]
+pub struct Web_CompositorContextId(pub u64);
+
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Encode, Decode)]
+pub struct Web_UniqueNodeID(pub i64);
+
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub enum WebView_IsPrivate {
+    No,
+    Yes,
+}
+
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Encode, Decode)]
+pub enum Web_Bindings_NavigationHistoryBehavior {
+    Auto,
+    Push,
+    Replace,
+}
+
+/// `WebView::BypassCache`, a `bool` enum.
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub enum WebView_BypassCache {
+    No,
+    Yes,
+}
+
+/// `Web::Bindings::DocumentVisibilityState`.
+#[allow(non_camel_case_types, dead_code)]
+#[repr(u8)]
+#[derive(Clone, Copy, Encode, Decode)]
+pub enum Web_HTML_VisibilityState {
+    Visible,
+    Hidden,
+}
+
+/// `URL::URL`: the serialized URL, then an optional blob URL entry that only blob URLs have.
+#[allow(non_camel_case_types)]
+pub struct URL_URL(pub String);
+
+impl Encode for URL_URL {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        Utf8String::from(self.0.as_str()).encode(encoder)?;
+        false.encode(encoder)
+    }
+}
+
+impl Decode for URL_URL {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        let url = Utf8String::decode(decoder)?;
+        // A blob URL entry may follow. The URL is the last field of every message read with this type,
+        // so the entry can stay unread.
+        Ok(Self(String::from_utf8_lossy(url.as_bytes()).into_owned()))
+    }
+}
+
+/// The leading part of `Hub::ViewState`, up to the last field that is read; the decoder leaves the rest.
+/// The order is that of the declaration in HubClient.ipc, which gen_bindings.py pins.
+#[allow(non_camel_case_types)]
+pub struct Hub_ViewState {
+    pub can_navigate_back: bool,
+    pub can_navigate_forward: bool,
+}
+
+impl Decode for Hub_ViewState {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        for _url in 0..2 {
+            Utf8String::decode(decoder)?;
+            if bool::decode(decoder)? {
+                // A blob URL carries an entry that is not decoded here, so what follows cannot be read.
+                return Err(DecodeError::InvalidValue("view state of a blob URL"));
+            }
+        }
+        Utf16String::decode(decoder)?; // title
+        String::decode(decoder)?; // handle
+        bool::decode(decoder)?; // is_loading
+        bool::decode(decoder)?; // crash_overlay_active
+        String::decode(decoder)?; // crash_overlay_failed_url
+        bool::decode(decoder)?; // crash_overlay_is_for_memory_limit
+        Option::<ByteString>::decode(decoder)?; // crash_report_name
+        Option::<String>::decode(decoder)?; // crash_report_website
+        u64::decode(decoder)?; // zoom_level, a double: the same eight bytes
+        String::decode(decoder)?; // host_for_settings
+        i32::decode(decoder)?; // web_content_pid
+        bool::decode(decoder)?; // can_report_website_issue
+        bool::decode(decoder)?; // can_undo
+        bool::decode(decoder)?; // can_redo
+        bool::decode(decoder)?; // can_view_source
+        Ok(Self {
+            can_navigate_back: bool::decode(decoder)?,
+            can_navigate_forward: bool::decode(decoder)?,
+        })
+    }
+}
+
+impl Encode for Hub_ViewState {
+    fn encode(&self, _: &mut Encoder) -> Result<(), EncodeError> {
+        Err(EncodeError::InvalidValue("the UI sends no view state"))
+    }
+}
+
+/// `Core::AnonymousBuffer`: a validity flag, the size and the file descriptor.
+#[allow(non_camel_case_types)]
+pub struct Core_AnonymousBuffer {
+    pub size: u64,
+    pub file: File,
+}
+
+// The generated request that carries a theme derives these traits. A buffer is used once, so the
+// clone and comparison that they ask for are never called.
+impl Clone for Core_AnonymousBuffer {
+    fn clone(&self) -> Self {
+        unreachable!("an anonymous buffer is moved, never cloned")
+    }
+}
+
+impl PartialEq for Core_AnonymousBuffer {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
+impl std::fmt::Debug for Core_AnonymousBuffer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "AnonymousBuffer of {} bytes", self.size)
+    }
+}
+
+impl Encode for Core_AnonymousBuffer {
+    fn encode(&self, encoder: &mut Encoder) -> Result<(), EncodeError> {
+        true.encode(encoder)?;
+        self.size.encode(encoder)?;
+        self.file.encode(encoder)
+    }
+}
+
+// The generator derives both codecs for every message, but a theme only travels to the hub and a
+// frame only comes from it.
+impl Decode for Core_AnonymousBuffer {
+    fn decode(_: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        Err(DecodeError::InvalidValue("the hub sends no anonymous buffer"))
+    }
+}
+
+/// `Gfx::SharedImage` holding a `Gfx::ShareableBitmap` in shared memory. The other kind, a Linux
+/// DMA-BUF, is refused: the browser asks the hub to paint into CPU memory.
+#[allow(non_camel_case_types)]
+pub struct Gfx_SharedImage {
+    pub file: File,
+    pub width: i32,
+    pub height: i32,
+    pub format: u32,
+}
+
+impl Decode for Gfx_SharedImage {
+    fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+        if u8::decode(decoder)? != 0 {
+            return Err(DecodeError::InvalidValue("frame is a DMA-BUF"));
+        }
+        if !bool::decode(decoder)? {
+            return Err(DecodeError::InvalidValue("frame bitmap is invalid"));
+        }
+        let file = File::decode(decoder)?;
+        let width = i32::decode(decoder)?;
+        let height = i32::decode(decoder)?;
+        let format = u32::decode(decoder)?;
+        let _alpha_type = u32::decode(decoder)?;
+        Ok(Self {
+            file,
+            width,
+            height,
+            format,
+        })
+    }
+}
+
+impl Encode for Gfx_SharedImage {
+    fn encode(&self, _: &mut Encoder) -> Result<(), EncodeError> {
+        Err(EncodeError::InvalidValue("the UI sends no frames"))
+    }
+}

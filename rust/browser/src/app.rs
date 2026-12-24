@@ -1,0 +1,615 @@
+//! The browser itself: its tabs, what the user's input does, and when to draw.
+
+use browser_core::address::{self, Failure};
+use browser_core::event::{Button, ClickCounter, Event, Key, Modifiers};
+use browser_core::layout::{Layout, Target};
+use browser_core::line_edit::LineEdit;
+use browser_core::tabs::Tabs;
+
+use crate::chrome::{self, Chrome, PageCover, TabLabel};
+use crate::gfx::Painter;
+use crate::hub::{Hub, HubEvent};
+use crate::input::{self, Pointer};
+use crate::ipc_types::Web_MouseEvent_Type as Pointing;
+use crate::platform::Window;
+use crate::theme::{METRICS, Theme};
+
+type Error = Box<dyn std::error::Error>;
+
+/// The progress line while a page is asked for, and once it has started to arrive. The hub reports no
+/// finer steps, and the line moves on what it reports, never on a timer.
+const REQUESTED: i32 = 35;
+const RECEIVED: i32 = 70;
+
+struct Tab {
+    view: u64,
+    /// Something was loaded into it.
+    used: bool,
+}
+
+pub struct App<W: Window> {
+    window: W,
+    hub: Hub,
+    theme: &'static Theme,
+    tabs: Tabs<Tab>,
+    layout: Layout,
+    canvas: Vec<u32>,
+    /// The address bar while it has the keyboard.
+    editing: Option<LineEdit>,
+    invalid_address: bool,
+    hover: Target,
+    /// The button held since a press on the page, so that a drag stays with the page.
+    held: Option<Button>,
+    clicks: ClickCounter,
+    click_count: i32,
+    focused: bool,
+    title: String,
+    dirty: bool,
+    quit: bool,
+}
+
+impl<W: Window> App<W> {
+    pub fn new(window: W, hub: Hub, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
+        let (width, height) = window.size();
+        let mut app = Self {
+            window,
+            hub,
+            theme,
+            tabs: Tabs::default(),
+            layout: Layout::new(width, height, 1, 0, 0, &METRICS),
+            canvas: Vec::new(),
+            editing: None,
+            invalid_address: false,
+            hover: Target::Nothing,
+            held: None,
+            clicks: ClickCounter::default(),
+            click_count: 1,
+            focused: true,
+            title: String::new(),
+            dirty: true,
+            quit: false,
+        };
+        for url in urls {
+            let url = address::to_url(url).ok_or_else(|| format!("not an address: {url}"))?;
+            app.new_tab()?;
+            app.load(&url)?;
+        }
+        if urls.is_empty() {
+            app.new_tab()?;
+        }
+        Ok(app)
+    }
+
+    /// Runs until the window or the last tab is closed.
+    pub fn run(&mut self) -> Result<(), Error> {
+        while !self.quit {
+            while let Some(event) = self.window.next_event() {
+                self.handle(event)?;
+                if self.quit {
+                    return Ok(());
+                }
+            }
+            for event in self.hub.receive()? {
+                self.hub_event(event)?;
+            }
+            if self.quit {
+                break;
+            }
+            if self.dirty {
+                self.draw();
+                self.dirty = false;
+                // Drawing may have read events into the window system's queue, where poll cannot see them.
+                continue;
+            }
+            wait(&[self.window.fd(), self.hub.wake_fd()])?;
+        }
+        Ok(())
+    }
+
+    fn view(&self) -> Option<u64> {
+        self.tabs.active().map(|tab| tab.view)
+    }
+
+    fn page_size(&self) -> (i32, i32) {
+        (self.layout.page.w, self.layout.page.h)
+    }
+
+    fn relayout(&mut self) {
+        let (width, height) = self.window.size();
+        let scroll = self.layout.scroll;
+        self.layout = Layout::new(
+            width,
+            height,
+            self.tabs.len(),
+            self.tabs.active_index(),
+            scroll,
+            &METRICS,
+        );
+        self.dirty = true;
+    }
+
+    fn new_tab(&mut self) -> Result<(), Error> {
+        let view = self.hub.create_view(self.page_size())?;
+        self.add_tab(Tab { view, used: false })?;
+        self.editing = Some(LineEdit::default());
+        Ok(())
+    }
+
+    fn add_tab(&mut self, tab: Tab) -> Result<(), Error> {
+        let previous = self.view();
+        self.tabs.open(tab);
+        self.switched(previous)
+    }
+
+    /// Tells the hub and the chrome that another tab is shown than `previous`.
+    fn switched(&mut self, previous: Option<u64>) -> Result<(), Error> {
+        self.relayout();
+        let Some(view) = self.view() else {
+            return Ok(());
+        };
+        if previous != Some(view) {
+            if let Some(previous) = previous.filter(|&id| self.hub.view(id).is_some()) {
+                self.hub.hide(previous)?;
+            }
+            self.hub.resize(view, self.page_size())?;
+            self.hub.show(view)?;
+            self.editing = None;
+            self.invalid_address = false;
+            self.held = None;
+        }
+        self.hub.set_focus(view, self.focused && self.editing.is_none())
+    }
+
+    fn select(&mut self, change: impl FnOnce(&mut Tabs<Tab>)) -> Result<(), Error> {
+        let previous = self.view();
+        change(&mut self.tabs);
+        self.switched(previous)
+    }
+
+    fn close_tab(&mut self, index: usize) -> Result<(), Error> {
+        let previous = self.view();
+        let Some(tab) = self.tabs.close(index) else {
+            return Ok(());
+        };
+        self.hub.destroy_view(tab.view)?;
+        if self.tabs.is_empty() {
+            self.quit = true;
+            return Ok(());
+        }
+        self.switched(previous)
+    }
+
+    fn load(&mut self, url: &str) -> Result<(), Error> {
+        let Some(tab) = self.tabs.active_mut() else {
+            return Ok(());
+        };
+        tab.used = true;
+        let view = tab.view;
+        self.leave_address()?;
+        self.hub.load(view, url)
+    }
+
+    fn edit_address(&mut self) -> Result<(), Error> {
+        let mut line = LineEdit::default();
+        if let Some(view) = self.view() {
+            line.set(self.hub.view(view).map_or("", |view| view.url.as_str()));
+            line.select_all();
+            self.hub.set_focus(view, false)?;
+        }
+        self.editing = Some(line);
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn leave_address(&mut self) -> Result<(), Error> {
+        self.editing = None;
+        self.invalid_address = false;
+        self.dirty = true;
+        match self.view() {
+            Some(view) => self.hub.set_focus(view, self.focused),
+            None => Ok(()),
+        }
+    }
+
+    /// Reload, or stop when the page is loading.
+    fn reload_or_stop(&mut self) -> Result<(), Error> {
+        let Some(tab) = self.tabs.active() else {
+            return Ok(());
+        };
+        let (view, used) = (tab.view, tab.used);
+        match self.hub.view(view) {
+            Some(state) if state.is_loading => self.hub.stop(view),
+            _ if used => self.hub.reload(view),
+            _ => Ok(()),
+        }
+    }
+
+    fn go(&mut self, delta: i32) -> Result<(), Error> {
+        let Some(view) = self.view() else {
+            return Ok(());
+        };
+        let allowed = self.hub.view(view).is_some_and(|state| {
+            if delta < 0 {
+                state.can_go_back
+            } else {
+                state.can_go_forward
+            }
+        });
+        if allowed { self.hub.go(view, delta) } else { Ok(()) }
+    }
+
+    fn cover(&self) -> PageCover {
+        match self.tabs.active() {
+            Some(tab) if !tab.used => PageCover::Empty,
+            Some(tab) => match self.hub.view(tab.view) {
+                Some(view) if view.crashed => PageCover::Stopped,
+                Some(view) => match address::failure(&view.title) {
+                    Some(Failure::Unreachable) => PageCover::Unreachable,
+                    Some(Failure::BadCertificate) => PageCover::BadCertificate,
+                    None => PageCover::None,
+                },
+                None => PageCover::None,
+            },
+            None => PageCover::None,
+        }
+    }
+
+    /// What the button of the view that covers the page does.
+    fn press_message_button(&mut self) -> Result<(), Error> {
+        if self.cover() != PageCover::BadCertificate {
+            return self.reload_or_stop();
+        }
+        // There is no way to continue past a refused certificate, only back.
+        let can_go_back = self
+            .view()
+            .and_then(|id| self.hub.view(id))
+            .is_some_and(|view| view.can_go_back);
+        if can_go_back {
+            self.go(-1)
+        } else {
+            self.load("about:blank")
+        }
+    }
+
+    fn handle(&mut self, event: Event) -> Result<(), Error> {
+        match event {
+            Event::Close => self.quit = true,
+            Event::Redraw => self.dirty = true,
+            Event::Resize { .. } => {
+                self.relayout();
+                if let Some(view) = self.view() {
+                    self.hub.resize(view, self.page_size())?;
+                }
+            }
+            Event::Focus(focused) => {
+                self.focused = focused;
+                if let Some(view) = self.view() {
+                    self.hub.set_focus(view, focused && self.editing.is_none())?;
+                }
+            }
+            Event::PointerMove { x, y, modifiers } => self.pointer_moved(x, y, modifiers)?,
+            Event::PointerButton {
+                x,
+                y,
+                button,
+                pressed,
+                modifiers,
+                time_ms,
+            } => {
+                if pressed {
+                    self.click_count = self.clicks.press(button, x, y, time_ms);
+                    self.pressed(x, y, button, modifiers)?;
+                } else if self.held == Some(button) {
+                    self.held = None;
+                    self.send_pointer(Pointing::MouseUp, x, y, Some(button), modifiers, (0, 0))?;
+                }
+            }
+            Event::Wheel {
+                x,
+                y,
+                dx,
+                dy,
+                modifiers,
+            } => match self.layout.hit(x, y) {
+                Target::Page if self.cover() == PageCover::None => {
+                    self.send_pointer(Pointing::MouseWheel, x, y, None, modifiers, (dx, dy))?;
+                }
+                Target::Tab(_) | Target::CloseTab(_) | Target::NewTab => {
+                    self.select(|tabs| tabs.cycle((dx + dy) as isize))?;
+                }
+                _ => {}
+            },
+            Event::Key {
+                key,
+                pressed,
+                modifiers,
+            } => self.key(key, pressed, modifiers)?,
+        }
+        Ok(())
+    }
+
+    fn pointer_moved(&mut self, x: i32, y: i32, modifiers: Modifiers) -> Result<(), Error> {
+        let target = self.layout.hit(x, y);
+        let mut hover = target;
+        let cover = self.cover();
+        if !matches!(cover, PageCover::None | PageCover::Empty) && target == Target::Page {
+            let on_button = chrome::message_button(self.layout.page, cover).contains(x, y);
+            hover = if on_button { Target::Page } else { Target::Nothing };
+        }
+        if hover != self.hover {
+            self.hover = hover;
+            self.dirty = true;
+        }
+        if self.held.is_some() || (target == Target::Page && self.cover() == PageCover::None) {
+            self.send_pointer(Pointing::MouseMove, x, y, None, modifiers, (0, 0))?;
+        }
+        Ok(())
+    }
+
+    fn send_pointer(
+        &mut self,
+        kind: Pointing,
+        x: i32,
+        y: i32,
+        button: Option<Button>,
+        modifiers: Modifiers,
+        wheel: (i32, i32),
+    ) -> Result<(), Error> {
+        let Some(view) = self.view() else {
+            return Ok(());
+        };
+        let none = crate::ipc_types::Web_UIEvents_MouseButton::None;
+        let pointer = Pointer {
+            kind,
+            x: x - self.layout.page.x,
+            y: y - self.layout.page.y,
+            button: button.map_or(none, input::button),
+            buttons: self.held.map_or(none, input::button),
+            modifiers,
+            click_count: self.click_count,
+            wheel,
+        };
+        input::pointer(&self.hub, view, pointer)
+    }
+
+    fn pressed(&mut self, x: i32, y: i32, button: Button, modifiers: Modifiers) -> Result<(), Error> {
+        let target = self.layout.hit(x, y);
+        if target != Target::Address && self.editing.is_some() {
+            self.leave_address()?;
+        }
+        match (target, button) {
+            (Target::Page, _) => match self.cover() {
+                PageCover::None => {
+                    self.held = Some(button);
+                    self.send_pointer(Pointing::MouseDown, x, y, Some(button), modifiers, (0, 0))?;
+                }
+                PageCover::Empty => {}
+                cover => {
+                    if button == Button::Left
+                        && chrome::message_button(self.layout.page, cover).contains(x, y)
+                    {
+                        self.press_message_button()?;
+                    }
+                }
+            },
+            (Target::Tab(index) | Target::CloseTab(index), Button::Middle) => self.close_tab(index)?,
+            (Target::CloseTab(index), Button::Left) => self.close_tab(index)?,
+            (Target::Tab(index), Button::Left) => self.select(|tabs| tabs.activate(index))?,
+            (Target::NewTab, Button::Left) => self.new_tab()?,
+            (Target::Back, Button::Left) => self.go(-1)?,
+            (Target::Forward, Button::Left) => self.go(1)?,
+            (Target::Reload, Button::Left) => self.reload_or_stop()?,
+            // The first click selects the whole address; the next ones place the caret.
+            (Target::Address, Button::Left) => match &mut self.editing {
+                Some(line) => {
+                    let start = self.layout.address.x + crate::theme::SP4;
+                    let advance = crate::gfx::advance(crate::gfx::SMALL);
+                    let cells = ((self.layout.address.w - 2 * crate::theme::SP4).max(0) / advance) as usize;
+                    let column = ((x - start + advance / 2).max(0) / advance) as usize;
+                    let position = line.scroll(cells) + column;
+                    line.home();
+                    for _ in 0..position.min(line.len()) {
+                        line.right();
+                    }
+                    self.dirty = true;
+                }
+                None => self.edit_address()?,
+            },
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn key(&mut self, key: Key, pressed: bool, modifiers: Modifiers) -> Result<(), Error> {
+        if pressed && self.shortcut(key, modifiers)? {
+            return Ok(());
+        }
+        if self.editing.is_some() {
+            if pressed {
+                self.edit_key(key, modifiers)?;
+            }
+            return Ok(());
+        }
+        match self.view() {
+            Some(view) if self.cover() == PageCover::None => {
+                input::key(&self.hub, view, key, pressed, modifiers)
+            }
+            Some(_) if pressed && key == Key::Enter && self.cover() != PageCover::Empty => {
+                self.press_message_button()
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// The browser's own keys, which the page does not get.
+    fn shortcut(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
+        let Modifiers { shift, ctrl, alt } = modifiers;
+        match key {
+            Key::Char('t' | 'T') if ctrl => self.new_tab()?,
+            Key::Char('w' | 'W') if ctrl => self.close_tab(self.tabs.active_index())?,
+            Key::Char('l' | 'L') if ctrl => self.edit_address()?,
+            Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
+            Key::Function(5) => self.reload_or_stop()?,
+            Key::Tab if ctrl => self.select(|tabs| tabs.cycle(if shift { -1 } else { 1 }))?,
+            Key::Left if alt => self.go(-1)?,
+            Key::Right if alt => self.go(1)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn edit_key(&mut self, key: Key, modifiers: Modifiers) -> Result<(), Error> {
+        let Some(line) = &mut self.editing else {
+            return Ok(());
+        };
+        self.dirty = true;
+        match key {
+            Key::Char('a' | 'A') if modifiers.ctrl => line.select_all(),
+            Key::Char(c) if !modifiers.ctrl && !modifiers.alt => line.insert(c),
+            Key::Backspace => line.backspace(),
+            Key::Delete => line.delete(),
+            Key::Left => line.left(),
+            Key::Right => line.right(),
+            Key::Home => line.home(),
+            Key::End => line.end(),
+            Key::Escape => return self.leave_address(),
+            Key::Enter => match address::to_url(&line.text()) {
+                Some(url) => return self.load(&url),
+                None => {
+                    self.invalid_address = !line.is_empty();
+                    return Ok(());
+                }
+            },
+            _ => return Ok(()),
+        }
+        self.invalid_address = false;
+        Ok(())
+    }
+
+    fn hub_event(&mut self, event: HubEvent) -> Result<(), Error> {
+        match event {
+            // A frame of a hidden tab changes nothing on screen.
+            HubEvent::Painted(view) => self.dirty |= self.view() == Some(view),
+            HubEvent::Changed => self.dirty = true,
+            HubEvent::Opened(view) => {
+                self.hub.adopt(view, self.page_size())?;
+                self.add_tab(Tab { view, used: true })?;
+            }
+            HubEvent::Closed(view) => {
+                let index = self.tabs.iter().position(|tab| tab.view == view);
+                if let Some(index) = index {
+                    self.close_tab(index)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self) {
+        let (width, height) = self.window.size();
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        self.canvas
+            .resize(width as usize * height as usize, self.theme.bg);
+
+        let cover = self.cover();
+        let view = self.view().and_then(|id| self.hub.view(id));
+        let page = self.layout.page;
+        if cover == PageCover::None {
+            // White until the page has painted, and beside a frame that is smaller than the area.
+            Painter::new(&mut self.canvas, width, height).fill(page, 0xFFFF_FFFF);
+            if let Some((frame, size)) = view.and_then(|view| view.frame()) {
+                frame.blit(
+                    size,
+                    &mut self.canvas,
+                    width as usize,
+                    page.x,
+                    page.y,
+                    (page.w, page.h),
+                );
+            }
+        }
+
+        let tabs: Vec<TabLabel<'_>> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                let state = self.hub.view(tab.view);
+                let title = match state {
+                    _ if !tab.used => "New tab",
+                    Some(state) if address::failure(&state.title).is_some() => {
+                        address::show(&state.url, "").host
+                    }
+                    Some(state) if !state.title.is_empty() => &state.title,
+                    Some(state) => address::show(&state.url, "").host,
+                    None => "",
+                };
+                TabLabel {
+                    title,
+                    loading: state.is_some_and(|state| state.is_loading),
+                }
+            })
+            .collect();
+        let used = self.tabs.active().is_some_and(|tab| tab.used);
+        let title = tabs
+            .get(self.tabs.active_index())
+            .map_or("", |tab| tab.title)
+            .to_owned();
+        let chrome = Chrome {
+            theme: self.theme,
+            layout: &self.layout,
+            tabs,
+            active: self.tabs.active_index(),
+            hover: self.hover,
+            can_go_back: view.is_some_and(|view| view.can_go_back),
+            can_go_forward: view.is_some_and(|view| view.can_go_forward),
+            url: view.filter(|_| used).map_or("", |view| view.url.as_str()),
+            title: view.map_or("", |view| view.title.as_str()),
+            editing: self.editing.as_ref(),
+            invalid_address: self.invalid_address,
+        };
+        let progress = match view {
+            Some(view) if view.is_loading && view.committed => RECEIVED,
+            Some(view) if view.is_loading => REQUESTED,
+            _ => 0,
+        };
+        let link = view
+            .and_then(|view| view.hovered_link.as_deref())
+            .filter(|_| cover == PageCover::None);
+        let mut painter = Painter::new(&mut self.canvas, width, height);
+        chrome.draw_bars(&mut painter);
+        chrome.draw_over_page(&mut painter, cover, progress, link);
+        self.window.present(&self.canvas, width, height);
+
+        let title = if title.is_empty() {
+            "Browser".to_owned()
+        } else {
+            format!("{title} - Browser")
+        };
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
+    }
+}
+
+/// Sleeps until one of the descriptors can be read.
+fn wait(descriptors: &[i32]) -> std::io::Result<()> {
+    let mut polled: Vec<libc::pollfd> = descriptors
+        .iter()
+        .map(|&fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        })
+        .collect();
+    // SAFETY: `polled` holds the number of entries given.
+    let result = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, -1) };
+    match result {
+        -1 if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted => {
+            Err(std::io::Error::last_os_error())
+        }
+        _ => Ok(()),
+    }
+}

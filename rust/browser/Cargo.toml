@@ -1,0 +1,19 @@
+# The browser front end: a window of our own around Ladybird's engine process, `ladybird-hub`. A Linux
+# prototype, not part of the system image. How to build and run it: docs/browser.md.
+[package]
+name = "browser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+browser-core = { path = "../browser-core" }
+libc = "0.2.192"
+# Ladybird's own IPC crate, from the source of the pinned release: `rust/ladybird-source` is a link to it that
+# every developer makes (not committed). gen_bindings.py refuses another release.
+libipc_rust = { path = "../ladybird-source/Libraries/LibIPC/Rust" }
+
+[profile.release]
+strip = true
+
+[workspace]

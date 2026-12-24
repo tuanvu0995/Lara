@@ -1,0 +1,126 @@
+//! The open tabs and which one is shown. `T` is what a tab holds; the caller decides what that is.
+
+#[derive(Debug)]
+pub struct Tabs<T> {
+    items: Vec<T>,
+    active: usize,
+}
+
+impl<T> Default for Tabs<T> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            active: 0,
+        }
+    }
+}
+
+impl<T> Tabs<T> {
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.items.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.items.iter_mut()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&T> {
+        self.items.get(index)
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn active(&self) -> Option<&T> {
+        self.items.get(self.active)
+    }
+
+    pub fn active_mut(&mut self) -> Option<&mut T> {
+        self.items.get_mut(self.active)
+    }
+
+    /// Adds a tab at the end and shows it.
+    pub fn open(&mut self, tab: T) {
+        self.items.push(tab);
+        self.active = self.items.len() - 1;
+    }
+
+    /// Shows the tab at `index`; an index out of range changes nothing.
+    pub fn activate(&mut self, index: usize) {
+        if index < self.items.len() {
+            self.active = index;
+        }
+    }
+
+    /// Shows the tab `delta` places further, wrapping around.
+    pub fn cycle(&mut self, delta: isize) {
+        if !self.items.is_empty() {
+            self.active = (self.active as isize + delta).rem_euclid(self.items.len() as isize) as usize;
+        }
+    }
+
+    /// Removes a tab. When it was the shown one, its right neighbor is shown, or else the left one.
+    pub fn close(&mut self, index: usize) -> Option<T> {
+        if index >= self.items.len() {
+            return None;
+        }
+        let tab = self.items.remove(index);
+        if index < self.active || self.active == self.items.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some(tab)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tabs;
+
+    fn tabs(count: u32) -> Tabs<u32> {
+        let mut tabs = Tabs::default();
+        (0..count).for_each(|tab| tabs.open(tab));
+        tabs
+    }
+
+    #[test]
+    fn a_new_tab_is_shown() {
+        assert_eq!(tabs(3).active(), Some(&2));
+    }
+
+    #[test]
+    fn closing_keeps_a_sensible_tab_shown() {
+        let mut t = tabs(4);
+        t.activate(1);
+        assert_eq!(t.close(1), Some(1));
+        assert_eq!(t.active(), Some(&2), "right neighbor");
+        t.close(0);
+        assert_eq!(t.active(), Some(&2), "a tab before the shown one");
+        t.activate(1);
+        t.close(1);
+        assert_eq!(t.active(), Some(&2), "last tab: left neighbor");
+        t.close(0);
+        assert!(t.is_empty());
+        assert_eq!(t.active(), None);
+        assert_eq!(t.close(0), None);
+    }
+
+    #[test]
+    fn cycles_both_ways() {
+        let mut t = tabs(3);
+        t.cycle(1);
+        assert_eq!(t.active_index(), 0);
+        t.cycle(-1);
+        assert_eq!(t.active_index(), 2);
+        t.activate(9);
+        assert_eq!(t.active_index(), 2);
+    }
+}

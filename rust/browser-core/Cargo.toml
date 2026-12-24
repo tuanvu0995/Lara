@@ -1,0 +1,11 @@
+# The parts of the browser front end that need no engine, no window system and no drawing: tested on the
+# build machine with `cargo test`. See docs/browser.md.
+[package]
+name = "browser-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+
+[workspace]
