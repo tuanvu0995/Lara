@@ -179,8 +179,7 @@ that its owner sends in pieces (INCR) is not taken. The middle-button selection 
 
 - From the top of the content: the tab strip is 22 px and a 1 px line (at y 22, also under the shown tab), the
   toolbar 28 px and a 1 px line (at y 51), the page starts at y 52. The address field is at y 27 to 46, its
-  marks and text 8 px inside its border. Icons of the bars are the 10 px forms,
-  except `globe` and `rotr` (reload, and retry in the downloads list), which are the system's 12 px ones.
+  marks and text 8 px inside its border. Icons of the bars are the 10 px forms.
 
 - The chrome is drawn into a pixel buffer by the system's drawing library, with the generated design tokens,
   so it looks like the rest of the system. The toolkit (`rust/senkit`) is not reused: it is `no_std` and
