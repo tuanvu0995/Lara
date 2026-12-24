@@ -44,7 +44,8 @@ fn run() -> Result<(), Error> {
     let mut theme = if dark { &theme::DARK } else { &theme::LIGHT };
     let mut size = DEFAULT_SIZE;
     let mut addresses = Vec::new();
-    let mut engine = HAS_ENGINE;
+    // Naming a hub asks for the engine, also where none runs yet: how it is brought up (docs/browser.md).
+    let mut engine = HAS_ENGINE || std::env::var_os("HUB").is_some();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {

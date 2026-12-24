@@ -145,6 +145,47 @@ What the system has to change before such a package can exist:
 - **Running the binaries**: the official ones need a dynamic linker and glibc. Either SenOS gets a loader, or
   the engine is built from source as static programs, which makes each of them larger than in the table.
 
+## First real page on SenOS
+
+**Planned**; only the disk steps below were tried. The shortest way to a page does not wait for packaging or
+for a build of the engine: the files of the official ARM64 release are copied onto a larger test disk, so that
+only kernel work decides when it runs.
+
+The disk, made on the development computer (tried with the browser program alone, 2026-12-25):
+
+```sh
+make -C senfs tool                                     # senfs/build/senfs
+senfs/build/senfs mkfs big.img --create 1G
+senfs/build/senfs put big.img -r --parents <tree> /    # <tree>: see below
+make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
+```
+
+`<tree>` holds, at the paths Linux has them: `/opt/ladybird` (`libexec`, `lib`, `share`), the dynamic loader
+`/lib/ld-linux-aarch64.so.1`, every system library the programs load, certificates and fonts, and the browser
+built for SenOS. SenOS has no symbolic links, so each library is a file under the name the programs ask for.
+
+Then, in SenOS:
+
+```sh
+HUB=/opt/ladybird/libexec/ladybird-hub HUB_ARGS="--force-cpu-painting --disable-zygote --disable-sandbox" /opt/browser &
+```
+
+Naming `HUB` turns the engine on in the SenOS build. Without the zygote no process forks without starting a
+program, and without the sandbox seccomp and Landlock are not needed.
+
+What the kernel needs, roughly in the order a start reaches it:
+
+| Feature | For | State |
+|---|---|---|
+| dynamic loader (`PT_INTERP`), `mmap` of files with copy on write | every program of the release | missing |
+| large address reservations without memory (terabytes, so a 48-bit user space) | the engine's heaps | missing: a process has 4 GB |
+| threads and futex | hub and every helper | on a branch, not merged |
+| starting a program with descriptors passed on (`clone` with `CLONE_VFORK`, `execve`, `execveat`) | the hub starts its helpers | missing |
+| `AF_UNIX` pairs, stream and sequenced, with `SCM_RIGHTS` | all talk between the processes | being built |
+| `memfd_create` and shared mappings | pictures and other data between processes | missing |
+| `epoll`, `ppoll`, `eventfd`, pipes | event loops | `ppoll`, `eventfd` and pipes exist; `epoll` missing |
+| signals | the hub watching its helpers | missing |
+
 ## Release pin
 
 The protocol between the two processes is internal to Ladybird: message numbers follow the order in the
