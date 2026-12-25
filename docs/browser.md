@@ -218,10 +218,11 @@ Nothing here has been tried.
 **Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
 `execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
 
-**Linking `lara-web` for ARM64.** It is only compiled today, against headers unpacked from Debian forky packages on the
-build machine. To link it, either unpack the runtime libraries and `libc6-dev` of the same release beside those headers
-and give the compiler that root (`--sysroot`), or build in a Debian forky image (needs the owner's approval). Then
-`tools/lara-web.sh <out>` with that compiler.
+**Linking `lara-web` for ARM64.** It has only been compiled, on the build machine, which is **x86-64**: by its native
+compiler against headers unpacked from Debian forky's arm64 packages. That checks the code, not an ARM64 build. To
+link it for ARM64 takes an `aarch64-linux-gnu` compiler with the libraries and `libc6-dev` of the same Debian release
+as its root (`--sysroot`), or a Debian forky ARM64 system, emulated or real (on the build machine an image of its own,
+which needs the owner's approval). Then `tools/lara-web.sh <out>` with that compiler.
 
 **Files of the test disk**, at the paths they have on Debian; SenOS has no symbolic links, so every library is a file
 under the name the programs ask for:

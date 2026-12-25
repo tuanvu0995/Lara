@@ -12,6 +12,10 @@ mkdir -p "$tree/ladder" "$out/expected" "$out/syscalls" "$tree/proc" "$tree/dev"
 for name in hello threads handover helper; do
     gcc -O2 -Wall -Wextra -pthread -o "$tree/ladder/$name" "$src/$name.c"
 done
+# The steps that need no dynamic linker, linked statically: they show what the kernel still lacks on its own.
+for name in hello threads handover; do
+    gcc -O2 -Wall -Wextra -pthread -static -o "$tree/ladder/$name-static" "$src/$name.c"
+done
 
 # A file at the path the programs ask for it; links are followed, as SenOS has none.
 copy() {
@@ -47,6 +51,9 @@ run() {     # name, program and arguments as seen inside the tree
     rm "$out/syscalls/$name.strace"
 }
 run 1-hello /ladder/hello one
+run 1s-hello-static /ladder/hello-static one
+run 2s-threads-static /ladder/threads-static
+run 3s-handover-static /ladder/handover-static
 run 2-threads /ladder/threads
 run 3-handover /ladder/handover
 run 4a-image /ladder/helper $ladybird/libexec/ladybird-image --disable-sandbox
