@@ -198,7 +198,7 @@ usable GPU draws slowly rather than getting LLVM. The plan, none of it tried:
 2. Until applications can use the GPU, and on a computer without a usable one, WebKit draws with `softpipe`.
 3. Later WebKit, and only WebKit, gets OpenGL ES through Mesa's Zink on Vulkan.
 
-**To verify:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
+**To measure on SenOS, later:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
 `llvmpipe` (`GALLIUM_DRIVER=softpipe`), which all measurements above used. The comparison does not reopen the
 decision; it shows how soon applications need the GPU. This is a matter of packaging and does not delay the first
 page on SenOS.
@@ -211,12 +211,59 @@ What the system needs before such packages can exist:
   those paths or WebKit is built for SenOS.
 - **Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
 
+## First run on SenOS
+
+Nothing here has been tried.
+
+**Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
+`execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
+
+**Linking `lara-web` for ARM64.** It is only compiled today, against headers unpacked from Debian forky packages on the
+build machine. To link it, either unpack the runtime libraries and `libc6-dev` of the same release beside those headers
+and give the compiler that root (`--sysroot`), or build in a Debian forky image (needs the owner's approval). Then
+`tools/lara-web.sh <out>` with that compiler.
+
+**Files of the test disk**, at the paths they have on Debian; SenOS has no symbolic links, so every library is a file
+under the name the programs ask for:
+
+| What | Where |
+|---|---|
+| dynamic loader, glibc and every library the programs load | `/lib/ld-linux-aarch64.so.1`, `/usr/lib/aarch64-linux-gnu/` |
+| WebKit's processes and injected bundle | `/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0/` |
+| TLS: GLib's module of `glib-networking`, CA certificates | `/usr/lib/aarch64-linux-gnu/gio/modules/`, `/etc/ssl/certs/` |
+| EGL: Mesa's driver and its vendor file | `/usr/lib/aarch64-linux-gnu/`, `/usr/share/glvnd/egl_vendor.d/` |
+| GStreamer plugins and a registry built beforehand | `/usr/lib/aarch64-linux-gnu/gstreamer-1.0/`, a file named by `GST_REGISTRY` |
+| fonts and fontconfig's configuration | `/usr/share/fonts/`, `/etc/fonts/`, `/usr/share/fontconfig/` |
+| keyboard data, GLib schemas | `/usr/share/X11/xkb/`, `/usr/share/glib-2.0/schemas/` |
+| Lara: the SenOS build of the window, and `lara-web` | `/opt/lara`, `/data/apps/lara/libexec/lara-web` |
+
+The disk is made with `senfs` (the engine needs well over the usual 128 MB: 2 GB to be safe):
+
+```sh
+make -C senfs tool
+senfs/build/senfs mkfs big.img --create 2G
+senfs/build/senfs put big.img -r --parents --mode 755 <tree> /
+make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
+```
+
+Then, in SenOS:
+
+```sh
+GST_REGISTRY=<file> GST_REGISTRY_UPDATE=no LARA_WEB=/data/apps/lara/libexec/lara-web /opt/lara https://example.com &
+```
+
+Naming `LARA_WEB` turns the engine on in the SenOS build.
+
 ## Test programs for the kernel work
 
-`tools/ladder/` holds small programs that ask for one kernel feature after another (dynamic program, threads, a
-helper with shared memory over a socket), and `tools/ladder/build.sh` collects them with their libraries into a
-tree for a SenOS disk. Its last two steps still start Ladybird's helpers; the WebKit steps (GSubprocess, network
-process, surfaceless EGL, web process) pass on Linux and are not yet in the tree.
+`tools/ladder/` holds small programs that ask for one kernel feature after another.
+
+- `build.sh` collects a dynamic program, threads and a helper with shared memory over a socket (also as static
+  programs, which need no dynamic loader) with their libraries into a tree for a SenOS disk. Its last two steps still
+  start Ladybird's helpers and are obsolete.
+- `gsubprocess.c` (a child with GLib's `GSubprocess` and a socket), `wpe-helper.c` (WebKit's network or web process
+  alone) and `egl.c` (EGL without a window system) are WebKit's steps. They passed on Linux; `build.sh` does not build
+  them yet.
 
 ## What the window does
 
