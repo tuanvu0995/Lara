@@ -83,15 +83,18 @@ Rules:
 
 ## User agent
 
-WebKit's default with ` Lara/1.0` at its end, nothing else changed (the owner's wish, 2026-12-25):
-
 ```
 Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15 Lara/1.0
 ```
 
-**To test once Lara runs:** YouTube, GitHub, ClickUp and claude.ai. If one refuses it, the suffix is dropped. What
-was tried so far used the default without it: `claude.ai/login` asks a person to tick "Verify you are human" and,
-once ticked, shows the sign-in page (WPE in a window, one try).
+`lara-web` takes WebKit's own string, so the versions follow the engine, and changes two things: ` Lara/1.0` is added
+at the end (the owner's wish, 2026-12-25), and the system's name reads `Linux`. WebKit takes that name from `uname()`,
+which on SenOS answers `c3os` (**seen** in SenOS: `X11; c3os aarch64`); sites may treat an unknown system as a bot.
+The kernel's `uname` is not changed for this.
+
+**To test once Lara runs:** YouTube, GitHub, ClickUp and claude.ai. If one refuses the suffix, it is dropped. What was
+tried so far used the string without it: `claude.ai/login` asks a person to tick "Verify you are human" and, once
+ticked, shows the sign-in page (WPE on Linux in a window, one try).
 
 ## Build
 
@@ -127,7 +130,7 @@ until it is a package that asks).
 |---|---|---|
 | dynamic loader (`PT_INTERP`), `mmap` of files | every program of the engine | known: all are dynamic |
 | reservations of 8 GB per process with `MAP_NORESERVE`, 4 GB more for WebAssembly; `MAP_FIXED`, address hints | WebKit's allocator, Wasm memory | **measured** |
-| `clone3` with `CLONE_VFORK` then `execve`; `fork` (`clone` with `SIGCHLD`) | starting the network and web processes | **measured** |
+| `clone3` with `CLONE_VFORK` then `execve` (`clone` with `CLONE_VFORK` for Lara's own start of `lara-web`, musl) | starting `lara-web` and the network and web processes | **measured** for WebKit's; Lara's uses `posix_spawn` |
 | `AF_UNIX` `SOCK_SEQPACKET` pairs with descriptor passing | all IPC, WebKit's and ours | **measured** (pairs), assumed (`SCM_RIGHTS` use) |
 | `memfd_create`, shared mappings | pictures and data between processes | **measured** (`memfd_create` is called) |
 | threads, futex, `ppoll`, `eventfd`, `timerfd`, `inotify`, `flock`, `renameat`, `pidfd_open`, local sockets | GLib and WebKit | **measured** as calls; which may fail harmlessly is not known |
@@ -203,6 +206,18 @@ usable GPU draws slowly rather than getting LLVM. The plan, none of it tried:
 decision; it shows how soon applications need the GPU. This is a matter of packaging and does not delay the first
 page on SenOS.
 
+**The engine tree, measured** (files of `tools/lara-engine.py tree` with Debian's Mesa, 2026-12-25; not yet laid out
+as a package): 2865 files, 665 MiB, no links (the packages unpack with 1147), 20 programs, one path longer than 100
+characters and one file name outside `A-Z a-z 0-9 . _ - +` (both not needed). With our Mesa and no LLVM or z3 about
+470 MiB (**estimate**).
+
+**Paths compiled into Debian's WPE** (read from the library and its source): the processes in
+`/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0/` (`WEBKIT_EXEC_PATH` only in developer builds, which Debian's is not), the
+injected bundle below it (`WEBKIT_INJECTED_BUNDLE_PATH` overrides), data in `/usr/share/wpe-webkit-2.0/`, and every
+program names the loader `/lib/ld-linux-aarch64.so.1`. To move the engine to `/data/apps/webkit/`: an alias of those
+paths in SenOS, a patch of the path strings in the library (the new path is shorter; **untried**), or a WebKit of our
+own (hours of build time).
+
 What the system needs before such packages can exist:
 
 - **Packages** ([packages.md](packages.md)): at most 32 files and 32 MB per package today, and no dependency of one
@@ -211,12 +226,35 @@ What the system needs before such packages can exist:
   those paths or WebKit is built for SenOS.
 - **Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
 
+## Steps run on SenOS
+
+2026-12-25, emulated QEMU, kernel of branch `processes-file-map` (5642cf6), the engine of
+[`tools/lara-engine.py`](../tools/lara-engine.py) (Debian's Mesa), JIT, Gigacage and WebKit's sandbox off. The programs
+are in `tools/senos-steps/`.
+
+| Step | Result |
+|---|---|
+| 1. GLib: thread pool, main loop, `GSocket` on a socket pair | passes; 5.6 MB resident |
+| 2. `dlopen` of `libWPEWebKit` (2.54.4) | passes; 2.7 s, then 1.5 s; resident 34 MB, private 7.5 MB, 2478 faults |
+| 3. WebKit settings and web context, no view | passes |
+| 4. EGL without a window system, `softpipe` | passes |
+| 5. `GSubprocess` with a socket, then the network process | not run: needs `vfork` and `execve` |
+
+Seen on the way, none of which failed a step: there is no `/proc/self/maps`; `/etc/machine-info` is refused by the
+sandbox; WebKit cannot set a thread's scheduling attributes. A program has to be an installed app that asks for "All
+files" and is allowed it, to read its libraries in `/lib`; run by its path it gets "Permission denied" from the loader.
+
 ## First run on SenOS
 
 Nothing here has been tried.
 
 **Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
 `execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
+
+**No real `fork` is needed, as far as was seen** (**untested**). The one plain fork in the traced runs was
+GStreamer starting `gst-plugin-scanner`; `lara-web` sets `GST_REGISTRY_FORK=no` when `GST_REGISTRY` names no file, so
+that plugins are looked through in the process itself. Lara starts `lara-web` with `posix_spawn`. Paths of GLib or
+GStreamer that a traced page load did not take could still fork.
 
 **Built with [`tools/lara-engine.py`](../tools/lara-engine.py)** on an x86-64 Debian, nothing installed: every
 package is taken from Debian, checked against the checksum in its index and unpacked into a folder of its own.

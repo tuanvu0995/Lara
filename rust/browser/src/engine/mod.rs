@@ -2,12 +2,10 @@
 //! each view and a list of events for the application.
 
 mod socket;
+mod spawn;
 mod surface;
 
 use std::collections::HashMap;
-use std::os::fd::AsRawFd;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command as Process};
 
 use browser_core::address::Failure;
 use browser_core::downloads::{Job, Status};
@@ -15,6 +13,7 @@ use browser_core::progress::Step;
 use browser_core::wire::{self, Command, Message, report};
 
 use socket::Socket;
+use spawn::Child;
 pub use surface::Surface;
 
 type Error = Box<dyn std::error::Error>;
@@ -69,7 +68,8 @@ pub enum EngineEvent {
 /// A running engine.
 struct Running {
     socket: Socket,
-    child: Child,
+    /// Ended when this is dropped.
+    _child: Child,
 }
 
 #[derive(Default)]
@@ -93,34 +93,17 @@ impl Engine {
     /// Starts the program at `path` as the engine.
     pub fn start(path: &str) -> Result<Self, Error> {
         let (socket, theirs) = Socket::pair()?;
-        let fd = theirs.as_raw_fd();
-        let mut command = Process::new(path);
         // SenOS: WebKit's own sandbox cannot run there, and no program may have memory that is writable and
         // executable until it can ask for it (docs/browser.md).
-        if cfg!(feature = "senos") {
-            command
-                .env("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1")
-                .env("JSC_useJIT", "false");
-        }
-        // SAFETY: dup2 and fcntl are async-signal-safe. They give the engine its end of the socket.
-        unsafe {
-            command.pre_exec(move || {
-                let result = if fd == ENGINE_FD {
-                    libc::fcntl(fd, libc::F_SETFD, 0)
-                } else {
-                    libc::dup2(fd, ENGINE_FD)
-                };
-                match result {
-                    -1 => Err(std::io::Error::last_os_error()),
-                    _ => Ok(()),
-                }
-            });
-        }
-        let child = command
-            .spawn()
+        let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
+            &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("JSC_useJIT", "false")]
+        } else {
+            &[]
+        };
+        let child = spawn::spawn(path, &theirs, ENGINE_FD, changes)
             .map_err(|error| format!("cannot run {path}: {error}"))?;
         Ok(Self {
-            running: Some(Running { socket, child }),
+            running: Some(Running { socket, _child: child }),
             views: HashMap::new(),
             last_view: 0,
         })
@@ -387,16 +370,5 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
             }
             events.push(EngineEvent::Changed(id));
         }
-    }
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        let Some(running) = &mut self.running else {
-            return;
-        };
-        // SAFETY: Signals the child that we started and have not waited for.
-        unsafe { libc::kill(running.child.id() as libc::pid_t, libc::SIGTERM) };
-        let _ = running.child.wait();
     }
 }

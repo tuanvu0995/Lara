@@ -425,6 +425,20 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
 }
 
+/* WebKit's own user agent, so that its version follows the engine, with two changes: the system's name, which
+ * WebKit takes from uname() ("c3os" on SenOS), reads "Linux", as sites expect, and " Lara/1.0" is at the end
+ * (docs/browser.md). */
+static void set_user_agent(WebKitSettings *of)
+{
+    const char *standard = webkit_settings_get_user_agent(of);
+    const char *open = strstr(standard, "(X11; "), *system = open ? open + strlen("(X11; ") : NULL;
+    const char *space = system ? strchr(system, ' ') : NULL;
+    g_autofree char *agent = space
+        ? g_strdup_printf("%.*sLinux%s Lara/1.0", (int)(system - standard), standard, space)
+        : g_strdup_printf("%s Lara/1.0", standard);
+    webkit_settings_set_user_agent(of, agent);
+}
+
 void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *cache_dir)
 {
     display = wpe_display;
@@ -434,8 +448,7 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
                                                  WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     g_signal_connect(session, "download-started", G_CALLBACK(on_download_started), NULL);
     settings = webkit_settings_new();
-    /* WebKit's own user agent with " Lara/1.0" at its end (docs/browser.md) */
-    webkit_settings_set_user_agent_with_application_details(settings, "Lara", "1.0");
+    set_user_agent(settings);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);
     downloads = g_hash_table_new(NULL, NULL);
 }

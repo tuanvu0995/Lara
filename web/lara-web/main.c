@@ -55,11 +55,23 @@ static gboolean on_socket(gint fd, GIOCondition condition, gpointer data)
     return G_SOURCE_CONTINUE;
 }
 
+/* GStreamer looks through its plugins in a helper process that it forks. SenOS has no fork, so without a registry
+ * built beforehand the looking is done in the process itself (untested; docs/browser.md). WebKit's processes
+ * inherit this. */
+static void scan_without_fork(void)
+{
+    const char *registry = g_getenv("GST_REGISTRY");
+    if (!registry || !g_file_test(registry, G_FILE_TEST_EXISTS)) g_setenv("GST_REGISTRY_FORK", "no", FALSE);
+}
+
 int main(void)
 {
     g_set_prgname("lara-web");
-    g_autofree char *data = g_build_filename(g_get_user_data_dir(), "lara", NULL);
-    g_autofree char *cache = g_build_filename(g_get_user_cache_dir(), "lara", NULL);
+    scan_without_fork();
+    /* On SenOS an installed app may write only its own data folder, which C3_APPDATA names */
+    const char *own = g_getenv("C3_APPDATA");
+    g_autofree char *data = own ? g_build_filename(own, "data", NULL) : g_build_filename(g_get_user_data_dir(), "lara", NULL);
+    g_autofree char *cache = own ? g_build_filename(own, "cache", NULL) : g_build_filename(g_get_user_cache_dir(), "lara", NULL);
     g_mkdir_with_parents(data, 0700);
     g_mkdir_with_parents(cache, 0700);
 

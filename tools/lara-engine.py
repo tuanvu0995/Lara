@@ -24,7 +24,9 @@ DEVELOPMENT = ['libc6-dev', 'linux-libc-dev', 'libcrypt-dev', 'libglib2.0-dev', 
                'libwpewebkit-2.0-dev', 'libwpe-1.0-dev', 'libxkbcommon-dev',
                # what Mesa is built against (tools/lara-mesa.sh)
                'libdrm-dev', 'libglvnd-dev', 'libglvnd-core-dev', 'zlib1g-dev', 'libexpat1-dev', 'libzstd-dev',
-               'libvulkan-dev', 'libvulkan1']
+               'libvulkan-dev', 'libvulkan1',
+               # the bring-up steps (tools/senos-steps)
+               'libegl-dev', 'libgles-dev', 'libgl-dev']
 # Packaging machinery and services: nothing that runs on SenOS loads them.
 NEVER = {'debconf', 'dpkg', 'perl', 'perl-base', 'systemd', 'init-system-helpers', 'adduser', 'passwd',
          'sensible-utils', 'ucf', 'debianutils', 'bash', 'coreutils', 'dbus', 'dbus-user-session', 'dbus-daemon',
@@ -112,7 +114,9 @@ def toolchain(directory):
         roots += ['gcc-aarch64-linux-gnu', 'g++-aarch64-linux-gnu', 'binutils-aarch64-linux-gnu']
     # what builds Mesa (tools/lara-mesa.sh)
     roots += ['meson', 'ninja-build', 'python3-mako', 'python3-yaml', 'python3-packaging', 'bison', 'flex', 'pkgconf']
-    unpack(packages, closure(packages, provides, roots, here | NEVER), directory)
+    # Not the compiler's own C library and kernel headers: its linker would take them before the sysroot's.
+    own = {'libc6-arm64-cross', 'libc6-dev-arm64-cross', 'linux-libc-dev-arm64-cross'}
+    unpack(packages, closure(packages, provides, roots, here | NEVER | own), directory)
 
 
 def engine(directory):
