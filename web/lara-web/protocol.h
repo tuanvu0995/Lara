@@ -1,0 +1,69 @@
+/* The protocol between lara (the window) and lara-web (the engine), docs/browser.md. One message is one packet of
+ * a SOCK_SEQPACKET socket: this header, then text bytes (UTF-8, not terminated) where the message has any. Both
+ * ends are built from the same tree; rust/browser/src/engine/protocol.rs repeats the numbers. */
+#pragma once
+#include <stdint.h>
+
+#define LARA_PROTOCOL 1
+#define LARA_SOCKET_FD 3
+#define LARA_MESSAGE_MAX 65536
+#define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
+
+struct lara_header {
+    uint32_t type;
+    uint32_t view;
+    int32_t value[4];
+};
+
+#define LARA_TEXT_MAX (LARA_MESSAGE_MAX - sizeof(struct lara_header))
+
+/* lara -> lara-web; value[] and text as noted */
+enum {
+    LARA_CREATE = 1,  /* width, height */
+    LARA_DESTROY,
+    LARA_ADOPT,       /* width, height: a view that a page opened */
+    LARA_RESIZE,      /* width, height */
+    LARA_SHOW,        /* 1 shown, 0 hidden */
+    LARA_FOCUS,       /* 1 focused */
+    LARA_LOAD,        /* text: the address */
+    LARA_GO,          /* steps in the history, negative back */
+    LARA_RELOAD,
+    LARA_STOP,
+    LARA_POINTER,     /* kind (LARA_PTR_*) | button << 8 | click count << 16, x, y, modifiers */
+    LARA_SCROLL,      /* wheel notches right, down, x | y << 16, modifiers */
+    LARA_KEY,         /* 1 pressed, X keysym, modifiers */
+    LARA_EDIT,        /* LARA_EDIT_* */
+    LARA_CLIPBOARD,   /* text: what the clipboard holds, sent before LARA_EDIT_PASTE */
+    LARA_FRAME_DONE,
+    LARA_SAVE,        /* text: address to download */
+    LARA_CANCEL,      /* download id */
+    LARA_RETRY,       /* download id */
+};
+
+enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
+enum { LARA_BUTTON_NONE, LARA_BUTTON_LEFT, LARA_BUTTON_MIDDLE, LARA_BUTTON_RIGHT };
+enum { LARA_MOD_SHIFT = 1, LARA_MOD_CTRL = 2, LARA_MOD_ALT = 4, LARA_MOD_LEFT = 8, LARA_MOD_MIDDLE = 16,
+       LARA_MOD_RIGHT = 32 }; /* the last three: buttons held */
+enum { LARA_EDIT_CUT, LARA_EDIT_COPY, LARA_EDIT_PASTE, LARA_EDIT_SELECT_ALL };
+
+/* lara-web -> lara */
+enum {
+    LARA_HELLO = 101, /* protocol number */
+    LARA_SURFACE,     /* width, height; carries the memfd (SCM_RIGHTS) */
+    LARA_FRAME,       /* x, y, width, height of what changed */
+    LARA_TITLE,       /* text */
+    LARA_URL,         /* text */
+    LARA_LOADING,     /* 0 not loading, 1 asked, 2 answered */
+    LARA_HISTORY,     /* can go back, can go forward */
+    LARA_LINK,        /* text: the link under the pointer, empty for none */
+    LARA_FAILED,      /* 1: the certificate was refused, 0: anything else; text: the address */
+    LARA_CRASHED,
+    LARA_OPENED,      /* view is the new one */
+    LARA_CLOSED,
+    LARA_MENU,        /* LARA_UNDER_* bits; text: link address, newline, picture address */
+    LARA_COPIED,      /* text */
+    LARA_DOWNLOAD,    /* id, LARA_DOWNLOAD_*, received KiB, total KiB (0 unknown); text: file name, newline, error */
+};
+
+enum { LARA_UNDER_LINK = 1, LARA_UNDER_PICTURE = 2, LARA_UNDER_SELECTION = 4, LARA_UNDER_FIELD = 8 };
+enum { LARA_DOWNLOAD_RUNNING, LARA_DOWNLOAD_DONE, LARA_DOWNLOAD_STOPPED, LARA_DOWNLOAD_FAILED };

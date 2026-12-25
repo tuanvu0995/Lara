@@ -1,10 +1,9 @@
-//! Generates the hub messages from Ladybird's source and compiles the system's drawing library (gui/) for
+//! Compiles the system's drawing library (gui/) for
 //! the machine the browser runs on. Only the C compiler and `ar` are called, so there is no build crate.
 
 use std::env;
 use std::process::Command;
 
-const LADYBIRD_SOURCE: &str = "../ladybird-source";
 /// The repository root, seen from this crate.
 const ROOT: &str = "../..";
 const DRAWING: [&str; 3] = ["gui/gfx.c", "gui/gfx_fontdata.c", "gui/icons12.c"];
@@ -18,10 +17,6 @@ fn run(command: &mut Command) {
 
 fn main() {
     let output = env::var("OUT_DIR").expect("OUT_DIR");
-
-    println!("cargo:rerun-if-changed=gen_bindings.py");
-    println!("cargo:rerun-if-changed={LADYBIRD_SOURCE}/Services/Hub");
-    run(Command::new("python3").args(["-B", "gen_bindings.py", LADYBIRD_SOURCE, &output]));
 
     // For SenOS the library is built by the bare-metal cross compiler: its ELF objects link into the Linux
     // program, and the host's compiler would make objects of the host.

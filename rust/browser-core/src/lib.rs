@@ -1,5 +1,5 @@
 //! The pure logic of the browser front end: tabs, the address bar, the window layout, input events and
-//! the hub's version. No dependencies and no `unsafe`; see docs/browser.md.
+//! the protocol with the engine process. No dependencies and no `unsafe`; see docs/browser.md.
 #![forbid(unsafe_code)]
 
 pub mod address;
@@ -14,4 +14,4 @@ pub mod search;
 pub mod settings;
 pub mod tabs;
 pub mod text;
-pub mod version;
+pub mod wire;

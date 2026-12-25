@@ -1,5 +1,5 @@
-# Lara, the web browser. Its front end: a window of our own around Ladybird's engine process, `ladybird-hub`. A prototype,
-# not part of the system image. How to build and run it: docs/browser.md.
+# Lara, the web browser. Its front end: a window of our own around the engine process, `lara-web`
+# (web/lara-web/). A prototype, not part of the system image. How to build and run it: docs/browser.md.
 [package]
 name = "lara"
 version = "0.1.0"
@@ -9,9 +9,6 @@ publish = false
 [dependencies]
 browser-core = { path = "../browser-core" }
 libc = "0.2.192"
-# Ladybird's own IPC crate, from the source of the pinned release: `rust/ladybird-source` is a link to it that
-# every developer makes (not committed). gen_bindings.py refuses another release.
-libipc_rust = { path = "../ladybird-source/Libraries/LibIPC/Rust" }
 
 [features]
 # The window is a SenOS window instead of an X11 one, and there is no engine (docs/browser.md).

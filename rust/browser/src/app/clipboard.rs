@@ -5,8 +5,6 @@ use browser_core::event::{Key, Modifiers};
 
 use super::{App, Error};
 use crate::chrome::PageCover;
-use crate::ipc_types::hub_server::messages as to_hub;
-use crate::ipc_types::*;
 use crate::platform::Window;
 
 /// The editing commands of the clipboard keys and menu rows.
@@ -38,8 +36,8 @@ impl Edit {
 pub enum Reader {
     /// The address field; `open` loads what was pasted at once.
     Address { open: bool },
-    /// The hub, for a page that pastes.
-    Hub { request: u64, item: bool },
+    /// The shown page, which pastes.
+    Page,
 }
 
 impl<W: Window> App<W> {
@@ -63,20 +61,21 @@ impl<W: Window> App<W> {
         self.dirty = true;
     }
 
-    /// Does `edit` in the shown page, for the rows of its menu. The keys need no help: the engine acts on
-    /// Ctrl+C, X, V and A itself.
+    /// Does `edit` in the shown page: for the rows of its menu, and for Ctrl+V, which needs the clipboard's
+    /// text first. The other keys need no help: the engine acts on Ctrl+C, X and A itself.
     pub(super) fn edit_page(&mut self, edit: Edit) -> Result<(), Error> {
-        let Some(view_id) = self.view().filter(|_| self.cover() == PageCover::None) else {
+        let Some(view) = self.view().filter(|_| self.cover() == PageCover::None) else {
             return Ok(());
         };
+        // The numbers of protocol.h (LARA_EDIT_*).
         match edit {
-            Edit::Cut => self.hub.send(to_hub::ViewCutSelection { view_id }),
-            Edit::Copy => self.hub.send(to_hub::ViewCopySelection { view_id }),
-            Edit::Paste => self.hub.send(to_hub::ViewPaste {
-                view_id,
-                paste_mode: Web_Clipboard_PasteMode::PlainTextOnly,
-            }),
-            Edit::SelectAll => self.hub.send(to_hub::ViewSelectAll { view_id }),
+            Edit::Cut => self.engine.edit(view, 0),
+            Edit::Copy => self.engine.edit(view, 1),
+            Edit::Paste => {
+                self.read_clipboard(Reader::Page);
+                Ok(())
+            }
+            Edit::SelectAll => self.engine.edit(view, 3),
         }
     }
 
@@ -101,14 +100,12 @@ impl<W: Window> App<W> {
                         self.submit_address()?;
                     }
                 }
-                Reader::Hub { request, item: false } => self.hub.send(to_hub::AnswerClipboardText {
-                    request_id: request,
-                    text: text.as_str().into(),
-                })?,
-                Reader::Hub { request, item: true } => self.hub.send(to_hub::AnswerClipboardItem {
-                    request_id: request,
-                    item: Web_Clipboard_SystemClipboardItem::text(&text),
-                })?,
+                Reader::Page => {
+                    if let Some(view) = self.view() {
+                        self.engine.clipboard(view, &text)?;
+                        self.engine.edit(view, 2)?;
+                    }
+                }
             }
         }
         Ok(())

@@ -1,14 +1,11 @@
-//! Lara: a browser window of our own around Ladybird's engine process, `ladybird-hub`. See docs/browser.md.
+//! Lara: a browser window of our own around WebKit, which runs in a process of its own, `lara-web`. See
+//! docs/browser.md.
 
 mod app;
 mod chrome;
 mod diagnose;
+mod engine;
 mod gfx;
-mod hub;
-mod input;
-// The names in the generated code are Ladybird's, and it expects this module at `crate::ipc_types`.
-#[allow(clippy::enum_variant_names)]
-mod ipc_types;
 mod platform;
 mod popup;
 mod theme;
@@ -20,14 +17,14 @@ use platform::x11::X11Window as SystemWindow;
 
 type Error = Box<dyn std::error::Error>;
 
-const DEFAULT_HUB: &str = "/opt/ladybird/libexec/ladybird-hub";
+const DEFAULT_ENGINE: &str = "/data/apps/lara/libexec/lara-web";
 /// The content of the design's 720x460 window: the window system draws a title bar of 26 px above it and a
 /// frame of 1 px on the other three sides.
 const DEFAULT_SIZE: (i32, i32) = (718, 433);
 /// SenOS cannot run the engine yet.
 const HAS_ENGINE: bool = !cfg!(feature = "senos");
 const USAGE: &str = "usage: lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
-environment: HUB (path of ladybird-hub), HUB_ARGS (its arguments, default --force-cpu-painting)";
+environment: LARA_WEB (path of the engine, lara-web)";
 
 fn parse_size(text: &str) -> Option<(i32, i32)> {
     let (width, height) = text.split_once('x')?;
@@ -44,8 +41,8 @@ fn run() -> Result<(), Error> {
     let mut theme = if dark { &theme::DARK } else { &theme::LIGHT };
     let mut size = DEFAULT_SIZE;
     let mut addresses = Vec::new();
-    // Naming a hub asks for the engine, also where none runs yet: how it is brought up (docs/browser.md).
-    let mut engine = HAS_ENGINE || std::env::var_os("HUB").is_some();
+    // Naming the engine asks for the engine, also where none runs yet: how it is brought up (docs/browser.md).
+    let mut engine = HAS_ENGINE || std::env::var_os("LARA_WEB").is_some();
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -57,21 +54,16 @@ fn run() -> Result<(), Error> {
             _ => addresses.push(argument),
         }
     }
-    let path = std::env::var("HUB").unwrap_or_else(|_| DEFAULT_HUB.to_owned());
-    let extra: Vec<String> = std::env::var("HUB_ARGS")
-        .unwrap_or_else(|_| "--force-cpu-painting".to_owned())
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
+    let path = std::env::var("LARA_WEB").unwrap_or_else(|_| DEFAULT_ENGINE.to_owned());
 
-    // The hub first: a wrong release is refused before a window appears.
-    let hub = if engine {
-        hub::Hub::start(&path, &extra, theme.dark)?
+    // The engine first: one that cannot be started is reported before a window appears.
+    let engine = if engine {
+        engine::Engine::start(&path)?
     } else {
-        hub::Hub::without_engine(theme.dark)
+        engine::Engine::absent()
     };
     let window = SystemWindow::open("Browser", size.0, size.1)?;
-    app::App::new(window, hub, theme, &addresses)?.run()
+    app::App::new(window, engine, theme, &addresses)?.run()
 }
 
 fn main() {

@@ -1,6 +1,6 @@
 //! Draws everything around the page, and the views the browser shows instead of a page.
 
-use browser_core::address::{self, Security};
+use browser_core::address::{self, Failure, Security};
 use browser_core::layout::{Layout, Rect, Target};
 use browser_core::line_edit::LineEdit;
 use browser_core::load_error::{self, Reason};
@@ -46,7 +46,8 @@ pub struct Chrome<'a> {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub url: &'a str,
-    pub title: &'a str,
+    /// Why the page was not loaded.
+    pub failure: Option<Failure>,
     /// The address bar while it is being edited.
     pub editing: Option<&'a LineEdit>,
     /// The typed text was not an address.
@@ -269,7 +270,7 @@ impl Chrome<'_> {
                 painter.text(SMALL, x, field.y, field.h, "Settings", t.text);
             }
             None if !self.url.is_empty() => {
-                let shown = address::show(self.url, self.title);
+                let shown = address::show(self.url, self.failure);
                 let mark = Rect { x, w: 10, ..field };
                 match shown.security {
                     Security::Encrypted => {
@@ -434,7 +435,7 @@ impl Chrome<'_> {
     }
 
     fn host(&self) -> &str {
-        address::show(self.url, self.title).host
+        address::show(self.url, self.failure).host
     }
 
     /// A view in place of the page: a bold title, one line and one button.

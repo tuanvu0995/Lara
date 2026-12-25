@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds Lara, the browser window, as a program that SenOS runs: a static-PIE Linux program for ARM64 without the
-# engine (docs/browser.md). Needs rustup's target aarch64-unknown-linux-musl, the aarch64-elf cross compiler
-# and the link rust/ladybird-source. Usage: tools/browser-senos.sh <output directory>
+# engine (docs/browser.md). Needs rustup's target aarch64-unknown-linux-musl and the aarch64-elf cross
+# compiler. Usage: tools/browser-senos.sh <output directory>
 set -e
 out=${1:?usage: tools/browser-senos.sh <output directory>}
 root=$(cd "$(dirname "$0")/.." && pwd)

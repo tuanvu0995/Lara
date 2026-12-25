@@ -129,24 +129,11 @@ pub struct Shown<'a> {
     pub rest: &'a str,
 }
 
-/// Why the engine shows an error page of its own instead of the page asked for.
+/// Why a page was not loaded, as the engine says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     Unreachable,
     BadCertificate,
-}
-
-/// Tells an error page from the title that Ladybird gives it. The hub protocol reports no load failure, so
-/// the title is all there is. A page that copies one gets our error view and loses its lock: both mistakes
-/// are on the safe side.
-pub fn failure(title: &str) -> Option<Failure> {
-    if title.starts_with("Can’t connect securely to ") {
-        Some(Failure::BadCertificate)
-    } else if title.starts_with("Can’t reach ") {
-        Some(Failure::Unreachable)
-    } else {
-        None
-    }
 }
 
 /// The name or number of the host of a `http(s)` URL, without user and port.
@@ -167,8 +154,8 @@ pub fn without_scheme(url: &str) -> &str {
         .unwrap_or(url)
 }
 
-/// Splits `url` of a page titled `title` for display: `https://` and `http://` are left out.
-pub fn show<'a>(url: &'a str, title: &str) -> Shown<'a> {
+/// Splits `url` for display: `https://` and `http://` are left out. A page that failed gets no lock.
+pub fn show(url: &str, failure: Option<Failure>) -> Shown<'_> {
     let (mut security, address) = if let Some(address) = url.strip_prefix("https://") {
         (Security::Encrypted, address)
     } else if let Some(address) = url.strip_prefix("http://") {
@@ -180,7 +167,7 @@ pub fn show<'a>(url: &'a str, title: &str) -> Shown<'a> {
             rest: "",
         };
     };
-    match failure(title) {
+    match failure {
         Some(Failure::BadCertificate) => security = Security::BadCertificate,
         Some(Failure::Unreachable) => security = Security::None,
         None => {}
@@ -195,7 +182,7 @@ pub fn show<'a>(url: &'a str, title: &str) -> Shown<'a> {
 
 #[cfg(test)]
 mod show_tests {
-    use super::{Security, Shown, host_name, show};
+    use super::{Failure, Security, Shown, host_name, show};
 
     #[test]
     fn finds_the_host_name() {
@@ -206,7 +193,7 @@ mod show_tests {
 
     #[test]
     fn splits_host_and_path_and_hides_the_scheme() {
-        let shown = show("https://example.com/a?b", "A");
+        let shown = show("https://example.com/a?b", None);
         assert_eq!(
             shown,
             Shown {
@@ -215,18 +202,18 @@ mod show_tests {
                 rest: "/a?b"
             }
         );
-        assert_eq!(show("http://old.example/", "").rest, "");
-        assert_eq!(show("http://old.example/", "").security, Security::Plain);
-        assert_eq!(show("file:///tmp/x", "").host, "file:///tmp/x");
+        assert_eq!(show("http://old.example/", None).rest, "");
+        assert_eq!(show("http://old.example/", None).security, Security::Plain);
+        assert_eq!(show("file:///tmp/x", None).host, "file:///tmp/x");
     }
 
     #[test]
     fn an_error_page_gets_no_lock() {
         let url = "https://bank.example/";
         assert_eq!(
-            show(url, "Can’t connect securely to bank.example").security,
+            show(url, Some(Failure::BadCertificate)).security,
             Security::BadCertificate
         );
-        assert_eq!(show(url, "Can’t reach bank.example").security, Security::None);
+        assert_eq!(show(url, Some(Failure::Unreachable)).security, Security::None);
     }
 }

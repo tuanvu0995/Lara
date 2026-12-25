@@ -147,7 +147,7 @@ impl<W: Window> App<W> {
             .tabs
             .iter()
             .filter(|tab: &&Tab| tab.used && !tab.settings)
-            .filter_map(|tab| self.hub.view(tab.view))
+            .filter_map(|tab| self.engine.view(tab.view))
             .filter_map(|view| address::to_url(&view.url))
             .filter(|url| !url.starts_with("about:") && !url.starts_with("data:"))
             .map(|url| url + "\n")

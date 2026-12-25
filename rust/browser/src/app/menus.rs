@@ -5,7 +5,7 @@ use browser_core::menu::{self, Command, Menu, Row};
 
 use super::clipboard::Edit;
 use super::{App, Error, Tab};
-use crate::ipc_types::{ContextKind, WebView_ContextMenuRequest};
+use crate::engine::Clicked;
 use crate::platform::Window;
 
 impl<W: Window> App<W> {
@@ -35,21 +35,18 @@ impl<W: Window> App<W> {
     }
 
     /// The menu of what was clicked in a page, which the engine has found out.
-    pub(super) fn page_menu(&mut self, view: u64, request: WebView_ContextMenuRequest) {
+    pub(super) fn page_menu(&mut self, view: u64, clicked: Clicked) {
         if self.view() != Some(view) || self.editing.is_some() {
             return;
         }
-        let state = self.hub.view(view);
+        let state = self.engine.view(view);
         let can_go_back = state.is_some_and(|state| state.can_go_back);
         let can_go_forward = state.is_some_and(|state| state.can_go_forward);
-        let link = request
-            .link
-            .or_else(|| state.and_then(|state| state.hovered_link.clone()));
-        let rows = match (request.kind, link, request.picture) {
-            (ContextKind::Link | ContextKind::Image, Some(link), _) => menu::link(&link),
-            (ContextKind::Image, None, Some(picture)) => menu::picture(&picture),
-            _ if request.editable => menu::field(request.selected),
-            _ if request.selected => menu::selection(),
+        let rows = match (clicked.link, clicked.picture) {
+            (Some(link), _) => menu::link(&link),
+            (None, Some(picture)) => menu::picture(&picture),
+            _ if clicked.field => menu::field(clicked.selection),
+            _ if clicked.selection => menu::selection(),
             _ => menu::page(can_go_back, can_go_forward),
         };
         let (x, y) = self.pointer;

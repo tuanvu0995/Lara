@@ -11,10 +11,8 @@ use browser_core::tabs::Tabs;
 
 use crate::chrome::{self, Chrome, PageCover, TabLabel};
 use crate::diagnose::{Answer, Diagnoser};
+use crate::engine::{Engine, EngineEvent};
 use crate::gfx::Painter;
-use crate::hub::{Hub, HubEvent};
-use crate::input::{self, Pointer};
-use crate::ipc_types::Web_MouseEvent_Type as Pointing;
 use crate::platform::Window;
 use crate::popup;
 use crate::theme::{METRICS, Theme};
@@ -27,6 +25,7 @@ mod settings;
 use browser_core::menu::Menu;
 use browser_core::search;
 use browser_core::settings::Settings;
+use browser_core::wire;
 use clipboard::{Edit, Reader};
 
 type Error = Box<dyn std::error::Error>;
@@ -46,7 +45,7 @@ struct Tab {
 
 pub struct App<W: Window> {
     window: W,
-    hub: Hub,
+    engine: Engine,
     /// None without an engine, which alone reports pages that fail.
     diagnoser: Option<Diagnoser>,
     theme: &'static Theme,
@@ -77,7 +76,7 @@ pub struct App<W: Window> {
 }
 
 impl<W: Window> App<W> {
-    pub fn new(window: W, hub: Hub, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
+    pub fn new(window: W, engine: Engine, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
         let (width, height) = window.size();
         let store = settings::Store::open();
         let settings = store.settings();
@@ -88,8 +87,8 @@ impl<W: Window> App<W> {
         };
         let mut app = Self {
             window,
-            diagnoser: hub.has_engine().then(Diagnoser::new).transpose()?,
-            hub,
+            diagnoser: engine.is_present().then(Diagnoser::new).transpose()?,
+            engine,
             theme,
             tabs: Tabs::default(),
             layout: Layout::new(width, height, 1, 0, 0, &METRICS),
@@ -136,8 +135,8 @@ impl<W: Window> App<W> {
                     return Ok(());
                 }
             }
-            for event in self.hub.receive()? {
-                self.hub_event(event)?;
+            for event in self.engine.receive()? {
+                self.engine_event(event)?;
             }
             for answer in self
                 .diagnoser
@@ -158,7 +157,7 @@ impl<W: Window> App<W> {
                 continue;
             }
             let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
-            wait(&[self.window.fd(), self.hub.wake_fd(), diagnoser])?;
+            wait(&[self.window.fd(), self.engine.wake_fd(), diagnoser])?;
         }
         Ok(())
     }
@@ -186,7 +185,7 @@ impl<W: Window> App<W> {
     }
 
     fn new_tab(&mut self) -> Result<(), Error> {
-        let view = self.hub.create_view(self.page_size())?;
+        let view = self.engine.create_view(self.page_size())?;
         self.add_tab(Tab {
             view,
             ..Tab::default()
@@ -201,7 +200,7 @@ impl<W: Window> App<W> {
         self.switched(previous)
     }
 
-    /// Tells the hub and the chrome that another tab is shown than `previous`.
+    /// Tells the engine and the chrome that another tab is shown than `previous`.
     fn switched(&mut self, previous: Option<u64>) -> Result<(), Error> {
         self.relayout();
         let Some(view) = self.view() else {
@@ -209,16 +208,17 @@ impl<W: Window> App<W> {
         };
         self.close_popups();
         if previous != Some(view) {
-            if let Some(previous) = previous.filter(|&id| self.hub.view(id).is_some()) {
-                self.hub.hide(previous)?;
+            if let Some(previous) = previous.filter(|&id| self.engine.view(id).is_some()) {
+                self.engine.hide(previous)?;
             }
-            self.hub.resize(view, self.page_size())?;
-            self.hub.show(view)?;
+            self.engine.resize(view, self.page_size())?;
+            self.engine.show(view)?;
             self.editing = None;
             self.invalid_address = false;
             self.held = None;
         }
-        self.hub.set_focus(view, self.focused && self.editing.is_none())
+        self.engine
+            .set_focus(view, self.focused && self.editing.is_none())
     }
 
     fn select(&mut self, change: impl FnOnce(&mut Tabs<Tab>)) -> Result<(), Error> {
@@ -232,7 +232,7 @@ impl<W: Window> App<W> {
         let Some(tab) = self.tabs.close(index) else {
             return Ok(());
         };
-        self.hub.destroy_view(tab.view)?;
+        self.engine.destroy_view(tab.view)?;
         if self.tabs.is_empty() {
             self.quit = true;
             return Ok(());
@@ -251,15 +251,15 @@ impl<W: Window> App<W> {
         tab.load_started = Some(Instant::now());
         let view = tab.view;
         self.leave_address()?;
-        self.hub.load(view, url)
+        self.engine.load(view, url)
     }
 
     fn edit_address(&mut self) -> Result<(), Error> {
         let mut line = LineEdit::default();
         if let Some(view) = self.view() {
-            line.set(self.hub.view(view).map_or("", |view| view.url.as_str()));
+            line.set(self.engine.view(view).map_or("", |view| view.url.as_str()));
             line.select_all();
-            self.hub.set_focus(view, false)?;
+            self.engine.set_focus(view, false)?;
         }
         self.editing = Some(line);
         self.dirty = true;
@@ -271,7 +271,7 @@ impl<W: Window> App<W> {
         self.invalid_address = false;
         self.dirty = true;
         match self.view() {
-            Some(view) => self.hub.set_focus(view, self.focused),
+            Some(view) => self.engine.set_focus(view, self.focused),
             None => Ok(()),
         }
     }
@@ -289,7 +289,7 @@ impl<W: Window> App<W> {
         }
         tab.failed = None;
         tab.load_started = Some(Instant::now());
-        self.hub.reload(view)
+        self.engine.reload(view)
     }
 
     /// Reload, or stop when the page is loading.
@@ -301,13 +301,13 @@ impl<W: Window> App<W> {
         if tab.settings {
             return Ok(());
         }
-        if self.hub.view(view).is_some_and(|state| !state.is_loading) {
+        if self.engine.view(view).is_some_and(|state| !state.is_loading) {
             tab.failed = None;
             tab.load_started = Some(Instant::now());
         }
-        match self.hub.view(view) {
-            Some(state) if state.is_loading => self.hub.stop(view),
-            _ if used => self.hub.reload(view),
+        match self.engine.view(view) {
+            Some(state) if state.is_loading => self.engine.stop(view),
+            _ if used => self.engine.reload(view),
             _ => Ok(()),
         }
     }
@@ -316,24 +316,28 @@ impl<W: Window> App<W> {
         let Some(view) = self.view() else {
             return Ok(());
         };
-        let allowed = self.hub.view(view).is_some_and(|state| {
+        let allowed = self.engine.view(view).is_some_and(|state| {
             if delta < 0 {
                 state.can_go_back
             } else {
                 state.can_go_forward
             }
         });
-        if allowed { self.hub.go(view, delta) } else { Ok(()) }
+        if allowed {
+            self.engine.go(view, delta)
+        } else {
+            Ok(())
+        }
     }
 
     fn cover(&self) -> PageCover {
         match self.tabs.active() {
             Some(tab) if tab.settings => PageCover::Settings,
             Some(tab) if !tab.used => PageCover::Empty,
-            Some(_) if !self.hub.has_engine() => PageCover::NoEngine,
-            Some(tab) => match self.hub.view(tab.view) {
+            Some(_) if !self.engine.is_present() => PageCover::NoEngine,
+            Some(tab) => match self.engine.view(tab.view) {
                 Some(view) if view.crashed => PageCover::Stopped,
-                Some(view) => match address::failure(&view.title) {
+                Some(view) => match view.failure {
                     Some(Failure::Unreachable) => PageCover::Unreachable(
                         tab.failed
                             .as_ref()
@@ -357,7 +361,7 @@ impl<W: Window> App<W> {
         // There is no way to continue past a refused certificate, only back.
         let can_go_back = self
             .view()
-            .and_then(|id| self.hub.view(id))
+            .and_then(|id| self.engine.view(id))
             .is_some_and(|view| view.can_go_back);
         if can_go_back {
             self.go(-1)
@@ -375,7 +379,7 @@ impl<W: Window> App<W> {
                 self.close_popups();
                 self.relayout();
                 if let Some(view) = self.view() {
-                    self.hub.resize(view, self.page_size())?;
+                    self.engine.resize(view, self.page_size())?;
                 }
             }
             Event::Focus(focused) => {
@@ -384,7 +388,7 @@ impl<W: Window> App<W> {
                     self.close_popups();
                 }
                 if let Some(view) = self.view() {
-                    self.hub.set_focus(view, focused && self.editing.is_none())?;
+                    self.engine.set_focus(view, focused && self.editing.is_none())?;
                 }
             }
             Event::PointerMove { x, y, modifiers } => {
@@ -413,7 +417,7 @@ impl<W: Window> App<W> {
                     self.pressed(x, y, button, modifiers)?;
                 } else if self.held == Some(button) {
                     self.held = None;
-                    self.send_pointer(Pointing::MouseUp, x, y, Some(button), modifiers, (0, 0))?;
+                    self.send_pointer(wire::POINTER_UP, x, y, Some(button), modifiers)?;
                 }
             }
             Event::Wheel {
@@ -424,7 +428,7 @@ impl<W: Window> App<W> {
                 modifiers,
             } if self.menu.is_none() && !self.downloads.open => match self.layout.hit(x, y) {
                 Target::Page if self.cover() == PageCover::None => {
-                    self.send_pointer(Pointing::MouseWheel, x, y, None, modifiers, (dx, dy))?;
+                    self.send_wheel(x, y, (dx, dy), modifiers)?;
                 }
                 Target::Tab(_) | Target::CloseTab(_) | Target::NewTab => {
                     self.select(|tabs| tabs.cycle((dx + dy) as isize))?;
@@ -463,35 +467,56 @@ impl<W: Window> App<W> {
             self.dirty = true;
         }
         if self.held.is_some() || (target == Target::Page && self.cover() == PageCover::None) {
-            self.send_pointer(Pointing::MouseMove, x, y, None, modifiers, (0, 0))?;
+            self.send_pointer(wire::POINTER_MOVE, x, y, None, modifiers)?;
         }
         Ok(())
     }
 
+    /// A pointer event of the page, at a point of the window.
     fn send_pointer(
         &mut self,
-        kind: Pointing,
+        kind: i32,
         x: i32,
         y: i32,
         button: Option<Button>,
         modifiers: Modifiers,
-        wheel: (i32, i32),
     ) -> Result<(), Error> {
         let Some(view) = self.view() else {
             return Ok(());
         };
-        let none = crate::ipc_types::Web_UIEvents_MouseButton::None;
-        let pointer = Pointer {
-            kind,
-            x: x - self.layout.page.x,
-            y: y - self.layout.page.y,
-            button: button.map_or(none, input::button),
-            buttons: self.held.map_or(none, input::button),
-            modifiers,
-            click_count: self.click_count,
-            wheel,
+        // The numbers of protocol.h: the button that changed, and the modifier bits of the buttons held.
+        let button = button.map_or(0, |button| match button {
+            Button::Left => 1,
+            Button::Middle => 2,
+            Button::Right => 3,
+        });
+        let held = self.held.map_or(0, |held| match held {
+            Button::Left => 8,
+            Button::Middle => 16,
+            Button::Right => 32,
+        });
+        let value = [
+            kind | button << 8 | self.click_count << 16,
+            x - self.layout.page.x,
+            y - self.layout.page.y,
+            wire::modifiers(modifiers) | held,
+        ];
+        self.engine.pointer(view, value)
+    }
+
+    fn send_wheel(
+        &mut self,
+        x: i32,
+        y: i32,
+        (dx, dy): (i32, i32),
+        modifiers: Modifiers,
+    ) -> Result<(), Error> {
+        let Some(view) = self.view() else {
+            return Ok(());
         };
-        input::pointer(&self.hub, view, pointer)
+        let page = self.layout.page;
+        let at = (x - page.x).clamp(0, 0x7fff) | (y - page.y).clamp(0, 0x7fff) << 16;
+        self.engine.scroll(view, [dx, dy, at, wire::modifiers(modifiers)])
     }
 
     fn pressed(&mut self, x: i32, y: i32, button: Button, modifiers: Modifiers) -> Result<(), Error> {
@@ -506,7 +531,7 @@ impl<W: Window> App<W> {
             (Target::Page, _) => match self.cover() {
                 PageCover::None => {
                     self.held = Some(button);
-                    self.send_pointer(Pointing::MouseDown, x, y, Some(button), modifiers, (0, 0))?;
+                    self.send_pointer(wire::POINTER_DOWN, x, y, Some(button), modifiers)?;
                 }
                 PageCover::Empty | PageCover::NoEngine => {}
                 PageCover::Settings => {
@@ -569,7 +594,20 @@ impl<W: Window> App<W> {
         }
         match self.view() {
             Some(view) if self.cover() == PageCover::None => {
-                input::key(&self.hub, view, key, pressed, modifiers)
+                // A paste needs the clipboard's text first, which the window system hands over later.
+                if Edit::of(key, modifiers) == Some(Edit::Paste) {
+                    if pressed {
+                        self.edit_page(Edit::Paste)?;
+                    }
+                    return Ok(());
+                }
+                let value = [
+                    i32::from(pressed),
+                    wire::keysym(key) as i32,
+                    wire::modifiers(modifiers),
+                    0,
+                ];
+                self.engine.key(view, value)
             }
             Some(_)
                 if pressed
@@ -643,23 +681,19 @@ impl<W: Window> App<W> {
         Ok(())
     }
 
-    fn hub_event(&mut self, event: HubEvent) -> Result<(), Error> {
+    fn engine_event(&mut self, event: EngineEvent) -> Result<(), Error> {
         match event {
             // A frame of a hidden tab changes nothing on screen.
-            HubEvent::Painted(view) => self.dirty |= self.view() == Some(view),
-            HubEvent::Changed(view) => {
+            EngineEvent::Painted(view) => self.dirty |= self.view() == Some(view),
+            EngineEvent::Changed(view) => {
                 self.check_failure(view);
                 self.dirty = true;
             }
-            HubEvent::Download(state) => self.download_changed(*state),
-            HubEvent::DownloadRemoved(id) => self.download_removed(id),
-            HubEvent::ContextMenu(view, request) => self.page_menu(view, *request),
-            HubEvent::SetClipboard(text) => self.window.set_clipboard(&text),
-            HubEvent::ReadClipboard { request, item } => {
-                self.read_clipboard(Reader::Hub { request, item });
-            }
-            HubEvent::Opened(view) => {
-                self.hub.adopt(view, self.page_size())?;
+            EngineEvent::Download(job) => self.download_changed(*job),
+            EngineEvent::Menu(view, clicked) => self.page_menu(view, *clicked),
+            EngineEvent::SetClipboard(text) => self.window.set_clipboard(&text),
+            EngineEvent::Opened(view) => {
+                self.engine.adopt(view, self.page_size())?;
                 self.add_tab(Tab {
                     view,
                     used: true,
@@ -667,7 +701,7 @@ impl<W: Window> App<W> {
                     ..Tab::default()
                 })?;
             }
-            HubEvent::Closed(view) => {
+            EngineEvent::Closed(view) => {
                 let index = self.tabs.iter().position(|tab| tab.view == view);
                 if let Some(index) = index {
                     self.close_tab(index)?;
@@ -679,13 +713,13 @@ impl<W: Window> App<W> {
 
     /// Starts to find out why the page of `view` failed, once per failed URL.
     fn check_failure(&mut self, view: u64) {
-        let Some(state) = self.hub.view(view) else {
+        let Some(state) = self.engine.view(view) else {
             return;
         };
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
             return;
         };
-        if address::failure(&state.title) != Some(Failure::Unreachable) {
+        if state.failure != Some(Failure::Unreachable) {
             return;
         }
         if tab.failed.as_ref().is_some_and(|(url, _)| *url == state.url) {
@@ -724,20 +758,13 @@ impl<W: Window> App<W> {
 
         let list = self.downloads.open.then(|| self.downloads_list());
         let cover = self.cover();
-        let view = self.view().and_then(|id| self.hub.view(id));
+        let view = self.view().and_then(|id| self.engine.view(id));
         let page = self.layout.page;
         if cover == PageCover::None {
             // White until the page has painted, and beside a frame that is smaller than the area.
             Painter::new(&mut self.canvas, width, height).fill(page, 0xFFFF_FFFF);
-            if let Some((frame, size)) = view.and_then(|view| view.frame()) {
-                frame.blit(
-                    size,
-                    &mut self.canvas,
-                    width as usize,
-                    page.x,
-                    page.y,
-                    (page.w, page.h),
-                );
+            if let Some(frame) = view.and_then(|view| view.frame.as_ref()) {
+                frame.blit(&mut self.canvas, width as usize, page.x, page.y, (page.w, page.h));
             }
         }
 
@@ -745,15 +772,13 @@ impl<W: Window> App<W> {
             .tabs
             .iter()
             .map(|tab| {
-                let state = self.hub.view(tab.view);
+                let state = self.engine.view(tab.view);
                 let title = match state {
                     _ if tab.settings => "Settings",
                     _ if !tab.used => "New tab",
-                    Some(state) if address::failure(&state.title).is_some() => {
-                        address::show(&state.url, "").host
-                    }
+                    Some(state) if state.failure.is_some() => address::show(&state.url, None).host,
                     Some(state) if !state.title.is_empty() => &state.title,
-                    Some(state) => address::show(&state.url, "").host,
+                    Some(state) => address::show(&state.url, None).host,
                     None => "",
                 };
                 TabLabel {
@@ -777,7 +802,7 @@ impl<W: Window> App<W> {
             can_go_back: view.is_some_and(|view| view.can_go_back),
             can_go_forward: view.is_some_and(|view| view.can_go_forward),
             url: view.filter(|_| used).map_or("", |view| view.url.as_str()),
-            title: view.map_or("", |view| view.title.as_str()),
+            failure: view.and_then(|view| view.failure),
             editing: self.editing.as_ref(),
             invalid_address: self.invalid_address,
             menu_open: self.downloads.open || self.main_menu_open(),

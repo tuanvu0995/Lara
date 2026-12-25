@@ -5,7 +5,7 @@ Lara is the web browser of SenOS: a window of our own around the engine of [WPE 
 **State (2026-12-25).** The engine was changed from Ladybird to WPE WebKit by the owner's decision: the sites
 in daily use (YouTube, GitHub, Claude, ClickUp) matter more than size, and the engine is downloaded with the app.
 This document is the design of the WebKit build. The window is written and runs; the engine process, `lara-web`,
-is **being written** and has not loaded a page yet. Nothing of the engine runs on SenOS. Lara is not part of the
+is written but **has not been linked or run**: no page has been shown through it. Nothing of the engine runs on SenOS. Lara is not part of the
 system image and `make` does not build it.
 
 ## Processes
@@ -81,6 +81,18 @@ Rules:
 - **Questions of a page** (alert, confirm, prompt, permission, file chooser, password of a server, `<select>`
   list) are refused by `lara-web`, so the page never waits forever. They are **not done**, not decided against.
 
+## User agent
+
+WebKit's default with ` Lara/1.0` at its end, nothing else changed (the owner's wish, 2026-12-25):
+
+```
+Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15 Lara/1.0
+```
+
+**To test once Lara runs:** YouTube, GitHub, ClickUp and claude.ai. If one refuses it, the suffix is dropped. What
+was tried so far used the default without it: `claude.ai/login` asks a person to tick "Verify you are human" and,
+once ticked, shows the sign-in page (WPE in a window, one try).
+
 ## Build
 
 Needed on Linux (arm64): Rust and a C compiler; for the engine `libwpewebkit-2.0-dev`
@@ -122,7 +134,7 @@ until it is a package that asks).
 | the per-app `jit` permission ([below](#jit-and-writable-memory)) | a fast JavaScript | **measured**, not implemented |
 | CA certificates, fonts, GLib modules (TLS through `glib-networking`) | any `https` page | assumed |
 | EGL without a window system (Mesa llvmpipe with LLVM) | WebKit composites with GL even when it paints on the CPU | assumed: both were loaded in the measured runs |
-| an audio output for GStreamer | sound | assumed; **nothing exists**: SenOS has no sink GStreamer could use |
+| GStreamer's `osssink` on `/dev/dsp` (`libgstossaudio.so`, Debian `gstreamer1.0-plugins-good` 1.28) | sound | read from the source, not run: every request it makes is there ([audio-design.md](audio-design.md)); S16 only, 1 or 2 channels, up to 48 kHz; the kernel must be built with `AUDIO=1` |
 | WebKit's sandbox (bubblewrap, namespaces, seccomp) | isolating web processes | not available on SenOS; see below |
 
 The full list of system calls of one page load is in the measurement notes (87 calls, JIT off).
@@ -147,13 +159,42 @@ may ask. Design (**Planned**, kernel work, not part of Lara):
 
 Until then `lara-web` sets `JSC_useJIT=false` on SenOS.
 
-## Packaging the engine
+## Packaging
 
-**Planned.** `/data/apps/lara/` with `app.elf` (the window), `libexec/` (`lara-web`, WebKit's processes), `lib/`
-and `share/`. From Debian's arm64 packages the engine is about 125 MB for `libWPEWebKit`, about 180 MB more for
-LLVM and Mesa, plus GStreamer, GLib, ICU, fonts and certificates (**estimate**; not assembled). The package format
-allows 32 files and 32 MB today ([packages.md](packages.md)), and WebKit looks for its helpers at paths fixed
-when it is built, so either the files keep those paths or WebKit is built for Lara.
+**Planned; nothing is built.** Decided by the owner (2026-12-25): WebKit and its libraries are **one shared package
+outside the base system**. Lara depends on it, and other apps may later use it as their web view. So the system
+stays small for who does not browse, and a second web app adds little.
+
+| Package | Content |
+|---|---|
+| `webkit` (the engine) | `libWPEWebKit` and its processes, GLib, ICU, Mesa and LLVM, GStreamer and its plugins (with the plugin registry built beforehand), TLS, fonts, certificates |
+| `lara` | `app.elf` (the window), `libexec/lara-web`, the icon (`rust/browser/lara.txt`) |
+
+`lara-web` belongs to Lara, not to the engine: it is Lara's side of the protocol. A web view interface for other
+apps is later work.
+
+**Sizes**, **measured** by adding up Debian forky arm64 package metadata (`Installed-Size` and download `Size`, MiB; not
+installed or assembled on SenOS):
+
+| Set | Installed | Download |
+|---|---|---|
+| WebKit and its processes alone | 123 | 28 |
+| with the libraries it requires | 569 | 124 |
+| with OpenGL, TLS, fonts, GStreamer base and good | 644 | 145 |
+| with `gstreamer1.0-libav` (H.264, AAC) | 758 | 189 |
+| Chinese, Japanese and Korean fonts, if wanted | +89 | +54 |
+
+Which plugins and fonts belong in the set is our choice, not a measurement. Largest: LLVM 137, WebKit 123, Mesa 50,
+ICU 38, flite 27, z3 25. Trimming to about 400 to 600 MB is an **estimate**: locale data, speech synthesis and FFmpeg
+encoders can go easily; dropping LLVM needs another way to draw GL and may be slower.
+
+What the system needs before such packages can exist:
+
+- **Packages** ([packages.md](packages.md)): at most 32 files and 32 MB per package today, and no dependency of one
+  package on another.
+- **Paths**: WebKit looks for its processes and libraries where it was built to, so the engine package has to keep
+  those paths or WebKit is built for SenOS.
+- **Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
 
 ## Test programs for the kernel work
 
@@ -297,8 +338,10 @@ page refused the automated browser; the cause is not known.
 
 ## Not done
 
-- `lara-web`: not finished; no page has been shown through it.
-- Sound and video on SenOS.
+- `lara-web`: never linked or run. The scroll direction, the key codes, and that WebKit hands frames to
+  `render_buffer` without a GPU are what its headers suggest, not what was seen.
+- The system's dark or light setting does not reach pages.
+- Sound and video on SenOS (nothing tried).
 - Search suggestions, history list, bookmarks, find in page, zoom, private tabs, favicons, clearing history and
   cookies.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.

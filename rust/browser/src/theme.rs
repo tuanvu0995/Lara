@@ -44,6 +44,8 @@ pub const METRICS: Metrics = Metrics {
 
 /// The colors of one theme.
 pub struct Theme {
+    /// Whether it is the dark one. Pages are not told yet (docs/browser.md, "Not done").
+    #[allow(dead_code)]
     pub dark: bool,
     pub bg: u32,
     /// Behind the menus and the downloads list: the design gives them the color of the bars.
