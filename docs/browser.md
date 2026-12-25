@@ -218,11 +218,21 @@ Nothing here has been tried.
 **Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
 `execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
 
-**Linking `lara-web` for ARM64.** It has only been compiled, on the build machine, which is **x86-64**: by its native
-compiler against headers unpacked from Debian forky's arm64 packages. That checks the code, not an ARM64 build. To
-link it for ARM64 takes an `aarch64-linux-gnu` compiler with the libraries and `libc6-dev` of the same Debian release
-as its root (`--sysroot`), or a Debian forky ARM64 system, emulated or real (on the build machine an image of its own,
-which needs the owner's approval). Then `tools/lara-web.sh <out>` with that compiler.
+**Built with [`tools/lara-engine.py`](../tools/lara-engine.py)** on an x86-64 Debian, nothing installed: every
+package is taken from Debian, checked against the checksum in its index and unpacked into a folder of its own.
+
+```sh
+python3 tools/lara-engine.py toolchain <tools>            # ARM64 cross compiler (this system's release)
+python3 tools/lara-engine.py engine <engine>              # WPE WebKit and what it loads (Debian forky ARM64)
+python3 tools/lara-engine.py sysroot <sysroot> <engine>   # the same with headers, to link against
+sh tools/lara-link.sh <tools> <sysroot> <out>             # lara-web
+python3 tools/lara-engine.py tree <engine> <tools> <tree> # the engine as files of a disk
+python3 tools/lara-engine.py check <tree>                 # no program names a library that is not there
+```
+
+`lara-web` links for ARM64 this way (2026-12-25). The tree was 914 MiB with 599 ELF files and no missing library; it
+then held about 250 MiB of VA-API drivers, copies of the GL driver, which the script now leaves out. Nothing of it has
+run.
 
 **Files of the test disk**, at the paths they have on Debian; SenOS has no symbolic links, so every library is a file
 under the name the programs ask for:
@@ -241,6 +251,7 @@ under the name the programs ask for:
 The disk is made with `senfs` (the engine needs well over the usual 128 MB: 2 GB to be safe):
 
 ```sh
+# put lara-web and the SenOS build of the window into <tree> first
 make -C senfs tool
 senfs/build/senfs mkfs big.img --create 2G
 senfs/build/senfs put big.img -r --parents --mode 755 <tree> /

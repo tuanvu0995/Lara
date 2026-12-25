@@ -6,7 +6,7 @@ set -eu
 out=${1:?usage: tools/lara-web.sh <output directory> [--compile-only]}
 root=$(cd "$(dirname "$0")/.." && pwd)
 packages="wpe-webkit-2.0 wpe-platform-2.0 glib-2.0 gio-unix-2.0"
-# LARA_CFLAGS: header flags to use instead of pkg-config's, for a compile check against unpacked headers.
+# LARA_CFLAGS and LARA_LIBS: flags to use instead of pkg-config's, for unpacked headers and libraries.
 cflags=${LARA_CFLAGS:-$(pkg-config --cflags $packages)}
 mkdir -p "$out"
 objects=
@@ -18,5 +18,5 @@ for name in main platform views; do
 done
 [ "${2:-}" = --compile-only ] && { echo "compiled, not linked: $out"; exit 0; }
 # shellcheck disable=SC2046,SC2086
-${CC:-cc} -o "$out/lara-web" $objects $(pkg-config --libs $packages)
+${CC:-cc} -o "$out/lara-web" $objects ${LARA_LIBS:-$(pkg-config --libs $packages)}
 ls -l "$out/lara-web"
