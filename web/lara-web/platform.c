@@ -8,6 +8,23 @@
 
 #include "lara-web.h"
 
+/* ---- toplevel ----
+ * WebKit draws a page only while its view is in a window: a view without one is never rendered. Each view gets
+ * one of its own, which is always the active one. */
+
+#define LARA_TYPE_TOPLEVEL (lara_toplevel_get_type())
+G_DECLARE_FINAL_TYPE(LaraToplevel, lara_toplevel, LARA, TOPLEVEL, WPEToplevel)
+
+struct _LaraToplevel {
+    WPEToplevel parent;
+};
+
+G_DEFINE_FINAL_TYPE(LaraToplevel, lara_toplevel, WPE_TYPE_TOPLEVEL)
+
+static void lara_toplevel_class_init(LaraToplevelClass *klass) { (void)klass; }
+
+static void lara_toplevel_init(LaraToplevel *toplevel) { (void)toplevel; }
+
 /* ---- view ---- */
 
 #define LARA_TYPE_VIEW (lara_view_get_type())
@@ -119,7 +136,11 @@ void lara_view_resize(WPEView *wpe_view, uint32_t id, int width, int height)
 {
     LaraView *view = LARA_VIEW(wpe_view);
     view->id = id;
-    wpe_view_resized(wpe_view, CLAMP(width, 1, 8192), CLAMP(height, 1, 8192));
+    width = CLAMP(width, 1, 8192);
+    height = CLAMP(height, 1, 8192);
+    WPEToplevel *toplevel = wpe_view_get_toplevel(wpe_view);
+    if (toplevel) wpe_toplevel_resized(toplevel, width, height);
+    wpe_view_resized(wpe_view, width, height);
 }
 
 static void lara_view_finalize(GObject *object)
@@ -130,8 +151,18 @@ static void lara_view_finalize(GObject *object)
     G_OBJECT_CLASS(lara_view_parent_class)->finalize(object);
 }
 
+static void lara_view_constructed(GObject *object)
+{
+    G_OBJECT_CLASS(lara_view_parent_class)->constructed(object);
+    WPEView *view = WPE_VIEW(object);
+    g_autoptr(WPEToplevel) toplevel = g_object_new(LARA_TYPE_TOPLEVEL, "display", wpe_view_get_display(view), NULL);
+    wpe_view_set_toplevel(view, toplevel);
+    wpe_toplevel_state_changed(toplevel, WPE_TOPLEVEL_STATE_ACTIVE);
+}
+
 static void lara_view_class_init(LaraViewClass *klass)
 {
+    G_OBJECT_CLASS(klass)->constructed = lara_view_constructed;
     G_OBJECT_CLASS(klass)->finalize = lara_view_finalize;
     WPE_VIEW_CLASS(klass)->render_buffer = lara_view_render_buffer;
 }

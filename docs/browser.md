@@ -218,6 +218,20 @@ program names the loader `/lib/ld-linux-aarch64.so.1`. To move the engine to `/d
 paths in SenOS, a patch of the path strings in the library (the new path is shorter; **untried**), or a WebKit of our
 own (hours of build time).
 
+**Codecs** (the owner's decisions, 2026-12-25). Patents, unlike licences, are not settled by open source, so a public
+release of SenOS ships **no decoder of H.264, H.265 or AAC**. The `webkit` package decodes VP8, VP9 (`libvpx`), AV1
+(`gstreamer1.0-dav1d`), Opus, Vorbis and MP3, in MP4, WebM and Ogg. `tools/lara-engine.py` leaves out
+`gstreamer1.0-libav` and FFmpeg, `libde265`, x264 and x265 (**measured**: the tree is 554 MiB, 506 ELF files, and no
+such decoder is in it; `libheif` stays with its `dav1d` plugin only). Without a decoder WebKit answers that it cannot
+play such a type (**read** in `GStreamerRegistryScanner.cpp`, **untested**).
+
+The patented codecs may only come from someone else, never shipped or hosted by SenOS: Debian's FFmpeg and
+`gstreamer1.0-libav`, Cisco's H.264, or a third party's repository for AAC. They go into the optional package
+`media-codecs`, shared with the Video app; Lara declares `optional-depends = media-codecs:N`. WebKit uses any GStreamer
+decoder of at least marginal rank, so `lara-web` only has to add the package's folder to `GST_PLUGIN_PATH` and its
+libraries to the loader's path, and GStreamer's registry has to be built again. **Planned**, public releases included:
+a bar that offers to install a codec a page asks for, shown only when a source offers it.
+
 What the system needs before such packages can exist:
 
 - **Packages** ([packages.md](packages.md)): at most 32 files and 32 MB per package today, and no dependency of one
@@ -238,10 +252,17 @@ are in `tools/senos-steps/`.
 | 2. `dlopen` of `libWPEWebKit` (2.54.4) | passes; 2.7 s, then 1.5 s; resident 34 MB, private 7.5 MB, 2478 faults |
 | 3. WebKit settings and web context, no view | passes |
 | 4. EGL without a window system, `softpipe` | passes |
-| 5. `GSubprocess` with a socket, then the network process | not run: needs `vfork` and `execve` |
+| 5. `GSubprocess` with a socket, then WebKit's network and web processes | passes (branch `execve`), helpers renamed in lower case |
+| 6. **The first page**: a local page through `lara-web`, one frame back over shared memory | passes: the text and background of the page are in the frame (640x360, about 29 s after `lara-web` started); a JavaScript loop ran in 3.4 s with the JIT off |
 
-Seen on the way, none of which failed a step: there is no `/proc/self/maps`; `/etc/machine-info` is refused by the
-sandbox; WebKit cannot set a thread's scheduling attributes. A program has to be an installed app that asks for "All
+Step 6 ran on a throwaway kernel (branch `processes-jit` with `/proc/self/maps`, `/dev/urandom` and the scheduling
+calls picked onto it, none of it merged), with the helpers' folder and names patched into a copy of `libWPEWebKit`
+(`tools/senos-steps/patch-webkit.py`). What had stopped it, in order: no `/dev/urandom` (WebKit ends itself), no
+`/proc/self/maps` (glibc cannot say where the first thread's stack is, and JavaScriptCore ends the web process), and a
+fault of `lara-web`'s own: a WPE view that is in no window is never drawn.
+
+Still seen: fontconfig prints "Cannot load default config file" although text is drawn; `/etc/machine-info` is refused
+by the sandbox; `app.jit` takes only lower-case helper names. A program has to be an installed app that asks for "All
 files" and is allowed it, to read its libraries in `/lib`; run by its path it gets "Permission denied" from the loader.
 
 ## First run on SenOS

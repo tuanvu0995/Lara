@@ -26,3 +26,8 @@ compile s1-glib -lgio-2.0 -lgobject-2.0 -lglib-2.0
 compile s2-dlopen -ldl
 compile s3-settings -lWPEWebKit-2.0 -lgio-2.0 -lgobject-2.0 -lglib-2.0
 compile s4-egl -lEGL -lGLESv2
+compile s5-app -lgio-2.0 -lgobject-2.0 -lglib-2.0
+compile s5-child
+compile s6-page -DAPP_ASKS='"6"'
+compile abort-trace -shared -fPIC -ldl
+mv "$out/abort-trace" "$out/abort-trace.so"

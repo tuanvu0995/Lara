@@ -18,7 +18,13 @@ ENGINE_SUITE = 'forky'
 # What the engine needs beyond the libraries it links: GL, TLS, fonts, sound and video.
 ENGINE = ['libwpewebkit-2.0-1', 'libc6', 'libegl1', 'libegl-mesa0', 'libgles2', 'libgl1-mesa-dri', 'glib-networking',
           'ca-certificates', 'fontconfig', 'fontconfig-config', 'fonts-dejavu-core', 'xkb-data',
-          'gstreamer1.0-plugins-base', 'gstreamer1.0-plugins-good', 'gstreamer1.0-libav']
+          'gstreamer1.0-plugins-base', 'gstreamer1.0-plugins-good',
+          # AV1 without FFmpeg (libgstdav1d and libdav1d)
+          'gstreamer1.0-dav1d']
+# Decoders and encoders of patented formats (H.264, H.265, AAC): the engine ships none (docs/browser.md, "Codecs").
+# gstreamer1.0-libav and FFmpeg are not asked for; these would come along with libheif, which gdk-pixbuf brings.
+PATENTED = {'libde265-0', 'libheif-plugin-libde265', 'libheif-plugin-ffmpegdec', 'libheif-plugin-x265',
+            'libx264-165', 'libx265-224', 'gstreamer1.0-libav'}
 # Headers and the files that the linker asks for, unpacked over the engine's libraries.
 DEVELOPMENT = ['libc6-dev', 'linux-libc-dev', 'libcrypt-dev', 'libglib2.0-dev', 'libgio-2.0-dev', 'libsoup-3.0-dev',
                'libwpewebkit-2.0-dev', 'libwpe-1.0-dev', 'libxkbcommon-dev',
@@ -123,7 +129,7 @@ def engine(directory):
     packages, provides = index(ENGINE_SUITE, 'arm64')
     os.makedirs(os.path.join(directory, 'root'), exist_ok=True)
     merged_usr(os.path.join(directory, 'root'))
-    unpack(packages, closure(packages, provides, ENGINE, NEVER), directory)
+    unpack(packages, closure(packages, provides, ENGINE, NEVER | PATENTED), directory)
 
 
 def sysroot(directory, engine_directory):

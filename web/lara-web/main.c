@@ -82,7 +82,9 @@ int main(void)
         return 1;
     }
     wpe_display_set_primary(display);
+    g_debug("display ready, data in %s", data); /* shown with G_MESSAGES_DEBUG=all */
     lara_views_init(display, data, cache);
+    g_debug("web session ready");
 
     loop = g_main_loop_new(NULL, FALSE);
     g_unix_fd_add(LARA_SOCKET_FD, G_IO_IN | G_IO_HUP, on_socket, NULL);

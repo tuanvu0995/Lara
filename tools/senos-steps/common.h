@@ -9,8 +9,11 @@
 
 /* The sandbox lets a program ask only for what its manifest names (docs/sandbox-design.md, "Manifest"): these
  * ask for "All files" (bit 1), to read the libraries under /lib and /usr while SenOS has no rule for them. */
+#ifndef APP_ASKS
+#define APP_ASKS "2" /* the request bits: 2 All files, 4 Network */
+#endif
 __asm__(".pushsection .note.c3os, \"a\", %note\n\t.balign 4\n\t.word 5, 16, 1\n\t.asciz \"c3os\"\n\t.balign 4\n\t"
-        ".hword 1, 16\n\t.word 2, 0, 0\n\t.popsection");
+        ".hword 1, 16\n\t.word " APP_ASKS ", 0, 0\n\t.popsection");
 
 static inline double now_ms(void)
 {
