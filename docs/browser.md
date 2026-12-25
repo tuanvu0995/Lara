@@ -159,6 +159,9 @@ may ask. Design (**Planned**, kernel work, not part of Lara):
 
 Until then `lara-web` sets `JSC_useJIT=false` on SenOS.
 
+**No trial on Linux first** (the owner's decision, 2026-12-25): Lara with its engine is first run on SenOS, once the
+kernel work in the table above is there. Until then `lara-web` is only compiled, never linked or run.
+
 ## Packaging
 
 **Planned; nothing is built.** Decided by the owner (2026-12-25): WebKit and its libraries are **one shared package
