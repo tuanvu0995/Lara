@@ -186,7 +186,18 @@ installed or assembled on SenOS):
 
 Which plugins and fonts belong in the set is our choice, not a measurement. Largest: LLVM 137, WebKit 123, Mesa 50,
 ICU 38, flite 27, z3 25. Trimming to about 400 to 600 MB is an **estimate**: locale data, speech synthesis and FFmpeg
-encoders can go easily; dropping LLVM needs another way to draw GL and may be slower.
+encoders can go easily, and LLVM goes (below).
+
+**No LLVM** (the owner's decision, 2026-12-25: the aim is to use the GPU for everything). The plan, none of it
+tried:
+
+1. Mesa is built without LLVM, which also drops z3: about 160 MB less.
+2. Until applications can use the GPU, WebKit draws with `softpipe`.
+3. Later WebKit, and only WebKit, gets OpenGL ES through Mesa's Zink on Vulkan.
+
+**To verify:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
+`llvmpipe` (`GALLIUM_DRIVER=softpipe`), which all measurements above used. This is a matter of packaging and does not
+delay the first page on SenOS.
 
 What the system needs before such packages can exist:
 
