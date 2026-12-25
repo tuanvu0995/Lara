@@ -18,6 +18,7 @@ lara  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers, ne
 
 | Path | Content |
 |---|---|
+| `rust/browser/lara.txt` | the app icon, as `tools/c3pkg.py icon` reads it; for the package, which is **Planned** ([below](#packaging-the-engine)) |
 | `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, the downloads list, search, settings, load errors, the hub's release check |
 | `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard (`clipboard.rs`), the menus (`menus.rs`), the downloads (`downloads.rs`) and the settings (`settings.rs`) |
 | `rust/browser/src/chrome.rs` | draws the tab strip, the toolbar and the views that stand in place of a page |

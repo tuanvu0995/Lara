@@ -808,9 +808,9 @@ impl<W: Window> App<W> {
         }
         self.window.present(&self.canvas, width, height);
 
-        // The page's title alone; the program's name only while there is none yet.
+        // The page's title alone; a generic name only while there is none yet.
         let title = if title.is_empty() {
-            "Lara".to_owned()
+            "Browser".to_owned()
         } else {
             title
         };

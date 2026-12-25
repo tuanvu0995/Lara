@@ -70,7 +70,7 @@ fn run() -> Result<(), Error> {
     } else {
         hub::Hub::without_engine(theme.dark)
     };
-    let window = SystemWindow::open("Lara", size.0, size.1)?;
+    let window = SystemWindow::open("Browser", size.0, size.1)?;
     app::App::new(window, hub, theme, &addresses)?.run()
 }
 
