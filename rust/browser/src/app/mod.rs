@@ -810,7 +810,7 @@ impl<W: Window> App<W> {
 
         // The page's title alone; the program's name only while there is none yet.
         let title = if title.is_empty() {
-            "Browser".to_owned()
+            "Lara".to_owned()
         } else {
             title
         };

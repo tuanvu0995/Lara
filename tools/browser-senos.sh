@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the browser window as a program that SenOS runs: a static-PIE Linux program for ARM64 without the
+# Builds Lara, the browser window, as a program that SenOS runs: a static-PIE Linux program for ARM64 without the
 # engine (docs/browser.md). Needs rustup's target aarch64-unknown-linux-musl, the aarch64-elf cross compiler
 # and the link rust/ladybird-source. Usage: tools/browser-senos.sh <output directory>
 set -e
@@ -17,4 +17,4 @@ export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%?}"
 mkdir -p "$out"
 CARGO_TARGET_DIR="$(cd "$out" && pwd)" nice cargo build -j2 --release --features senos --target $target \
     --manifest-path "$root/rust/browser/Cargo.toml"
-ls -l "$out/$target/release/browser"
+ls -l "$out/$target/release/lara"

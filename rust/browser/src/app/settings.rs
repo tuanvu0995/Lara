@@ -33,7 +33,7 @@ impl Store {
         Self(
             config
                 .filter(|path| path.is_absolute())
-                .map(|path| path.join("senos-browser")),
+                .map(|path| path.join("lara")),
         )
     }
 
@@ -65,7 +65,7 @@ impl Store {
             std::fs::rename(new, folder.join(name))
         })();
         if let Err(error) = written {
-            eprintln!("browser: cannot save {name}: {error}");
+            eprintln!("lara: cannot save {name}: {error}");
         }
     }
 

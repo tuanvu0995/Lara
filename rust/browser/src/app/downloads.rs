@@ -31,13 +31,13 @@ fn unhide(path: &Path, name: &str) -> Option<String> {
         match std::fs::hard_link(path, folder.join(&new)) {
             Ok(()) => {
                 if let Err(error) = std::fs::remove_file(path) {
-                    eprintln!("browser: cannot remove the hidden name of a download: {error}");
+                    eprintln!("lara: cannot remove the hidden name of a download: {error}");
                 }
                 return Some(new);
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(error) => {
-                eprintln!("browser: cannot rename a download: {error}");
+                eprintln!("lara: cannot rename a download: {error}");
                 return None;
             }
         }

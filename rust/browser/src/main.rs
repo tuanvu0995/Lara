@@ -1,4 +1,4 @@
-//! A browser window of our own around Ladybird's engine process, `ladybird-hub`. See docs/browser.md.
+//! Lara: a browser window of our own around Ladybird's engine process, `ladybird-hub`. See docs/browser.md.
 
 mod app;
 mod chrome;
@@ -26,7 +26,7 @@ const DEFAULT_HUB: &str = "/opt/ladybird/libexec/ladybird-hub";
 const DEFAULT_SIZE: (i32, i32) = (718, 433);
 /// SenOS cannot run the engine yet.
 const HAS_ENGINE: bool = !cfg!(feature = "senos");
-const USAGE: &str = "usage: browser [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
+const USAGE: &str = "usage: lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
 environment: HUB (path of ladybird-hub), HUB_ARGS (its arguments, default --force-cpu-painting)";
 
 fn parse_size(text: &str) -> Option<(i32, i32)> {
@@ -70,13 +70,13 @@ fn run() -> Result<(), Error> {
     } else {
         hub::Hub::without_engine(theme.dark)
     };
-    let window = SystemWindow::open("Browser", size.0, size.1)?;
+    let window = SystemWindow::open("Lara", size.0, size.1)?;
     app::App::new(window, hub, theme, &addresses)?.run()
 }
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("browser: {error}");
+        eprintln!("lara: {error}");
         std::process::exit(1);
     }
 }

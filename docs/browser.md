@@ -1,6 +1,6 @@
-# Browser
+# Lara
 
-A browser window of our own around the engine of [Ladybird](https://ladybird.org). **A prototype**: it
+Lara is the web browser of SenOS: a window of our own around the engine of [Ladybird](https://ladybird.org). **A prototype**: it
 shows pages on Linux. On SenOS only the window runs, without an engine ([below](#on-senos)). It is not part
 of the system image, and `make` does not build it.
 
@@ -10,8 +10,8 @@ second process, in place of Ladybird's Qt interface. It contains no C++ and no Q
 built: the hub and its helpers come from the official package.
 
 ```
-browser  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers, network, GPU, media
-(window, tabs, address bar, input)                   (pages, painted into shared memory)
+lara  <--- HubServer.ipc / HubClient.ipc --->  ladybird-hub  --->  renderers, network, GPU, media
+(window, tabs, address bar, input)                (pages, painted into shared memory)
 ```
 
 ## Layout
@@ -40,14 +40,14 @@ an X server with a 24-bit screen. The source of the **same release**
 ln -s <ladybird-source-directory> rust/ladybird-source
 cd rust/browser
 cargo build --release
-./target/release/browser https://example.com
+./target/release/lara https://example.com
 ```
 
 The build warns about LLVM libc headers from Ladybird's `ak` crate. Nothing used here needs the C++ file the
 warning is about.
 
 ```
-browser [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
+lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
 ```
 
 One tab is opened per address. The default is the dark theme at 718x433: the content of the design's 720x460
@@ -62,7 +62,7 @@ Tests of the pure logic:
 cargo test --manifest-path rust/browser-core/Cargo.toml
 ```
 
-`rust/browser/measure.sh <pid>` (as root) prints the memory (PSS) of the browser and all its processes.
+`rust/browser/measure.sh <pid>` (as root) prints the memory (PSS) of Lara and all its processes.
 
 `--no-engine` runs the window alone: a tab keeps the address it was given and says that there is no engine.
 
@@ -80,10 +80,10 @@ build above.
 tools/browser-senos.sh build-browser/senos
 ```
 
-The program is `build-browser/senos/aarch64-unknown-linux-musl/release/browser`, about 1.1 MB. One way to try
-it is to hand it to QEMU as a file of the host: add `-fw_cfg name=opt/c3os/browser,file=<the program>` to the
-arguments of a normal start (`make -n SOC=qemu-virt BUILD=build-browser qemu` prints them). Then, in SenOS: `update fetch browser /tmp/browser`, `chmod 755 /tmp/browser`, sign in to the desktop and
-`/tmp/browser &`.
+The program is `build-browser/senos/aarch64-unknown-linux-musl/release/lara`, about 1.1 MB. One way to try
+it is to hand it to QEMU as a file of the host: add `-fw_cfg name=opt/c3os/lara,file=<the program>` to the
+arguments of a normal start (`make -n SOC=qemu-virt BUILD=build-browser qemu` prints them). Then, in SenOS: `update fetch lara /tmp/lara`, `chmod 755 /tmp/lara`, sign in to the desktop and
+`/tmp/lara &`.
 
 What runs, checked in QEMU (ARM64, 2 GB, 2 cores, 800x600, 2026-12-25): the window with its title, tabs,
 address field, menus, the downloads list (empty), the Settings tab, the light and dark theme of the system,
@@ -93,7 +93,7 @@ What differs from Linux:
 
 - **No pages.** The engine does not run on SenOS. Among what it needs and the system lacks: threads, local
   sockets that pass descriptors, shared memory, an address space far larger than 4 GB and a dynamic linker.
-- Settings and tabs are kept in the program's own data folder (`$C3_APPDATA/senos-browser`).
+- Settings and tabs are kept in the program's own data folder (`$C3_APPDATA/lara`).
 - The theme is read at start; a change while it runs, and the accent color, are not followed.
 - **Paste does not work** in a program that is run by path: the sandbox denies it the clipboard. It takes a
   package that asks for the permission (**Planned**).
@@ -105,7 +105,7 @@ What differs from Linux:
 and how large they are.
 
 ```
-/data/apps/browser/
+/data/apps/lara/
   app.elf              the window (this program)
   libexec/             ladybird-hub and its helpers
   lib/                 the engine's own libraries
@@ -161,13 +161,13 @@ make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
 ```
 
 `<tree>` holds, at the paths Linux has them: `/opt/ladybird` (`libexec`, `lib`, `share`), the dynamic loader
-`/lib/ld-linux-aarch64.so.1`, every system library the programs load, certificates and fonts, and the browser
+`/lib/ld-linux-aarch64.so.1`, every system library the programs load, certificates and fonts, and Lara
 built for SenOS. SenOS has no symbolic links, so each library is a file under the name the programs ask for.
 
 Then, in SenOS:
 
 ```sh
-HUB=/opt/ladybird/libexec/ladybird-hub HUB_ARGS="--force-cpu-painting --disable-zygote --disable-sandbox" /opt/browser &
+HUB=/opt/ladybird/libexec/ladybird-hub HUB_ARGS="--force-cpu-painting --disable-zygote --disable-sandbox" /opt/lara &
 ```
 
 Naming `HUB` turns the engine on in the SenOS build. Without the zygote no process forks without starting a
@@ -276,7 +276,7 @@ The drawn "Downloads" panel (Save to, Ask for each file) and "Privacy" panel (Cl
 left out: nothing of them works yet. There is one place to save to, there is no file dialog, and the hub has
 no message that clears its data.
 
-The browser keeps two files in `$XDG_CONFIG_HOME/senos-browser` (or `~/.config/senos-browser`), readable by
+The browser keeps two files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`), readable by
 their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen = on|off`, one per line) and, while
 reopening is on, `tabs` (one address per line). Turning it off deletes `tabs`. History and cookies are the
 engine's, in its own profile. A SenOS settings screen that sets the search engine would write the `search`

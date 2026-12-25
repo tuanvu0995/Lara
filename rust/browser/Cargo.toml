@@ -1,7 +1,7 @@
-# The browser front end: a window of our own around Ladybird's engine process, `ladybird-hub`. A prototype,
+# Lara, the web browser. Its front end: a window of our own around Ladybird's engine process, `ladybird-hub`. A prototype,
 # not part of the system image. How to build and run it: docs/browser.md.
 [package]
-name = "browser"
+name = "lara"
 version = "0.1.0"
 edition = "2024"
 publish = false

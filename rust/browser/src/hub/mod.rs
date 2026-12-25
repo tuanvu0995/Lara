@@ -132,7 +132,7 @@ impl State {
                 Ok(store) => {
                     view.backing_stores.insert(*id, store);
                 }
-                Err(error) => eprintln!("browser: cannot map backing store {id}: {error}"),
+                Err(error) => eprintln!("lara: cannot map backing store {id}: {error}"),
             }
         }
     }
@@ -178,10 +178,7 @@ impl hub_client::Stub for State {
     ) -> Result<(), Misbehavior> {
         let view = self.views.entry(message.view_id).or_default();
         if !view.backing_stores.contains_key(&message.bitmap_id) {
-            eprintln!(
-                "browser: presented an unknown backing store {}",
-                message.bitmap_id
-            );
+            eprintln!("lara: presented an unknown backing store {}", message.bitmap_id);
             return Ok(());
         }
         view.painted = Some((message.size.width, message.size.height));
@@ -420,7 +417,7 @@ fn make_download_folder() {
     if let Some(folder) = folder
         && let Err(error) = std::fs::create_dir_all(&folder)
     {
-        eprintln!("browser: cannot make the download folder: {error}");
+        eprintln!("lara: cannot make the download folder: {error}");
     }
 }
 
@@ -547,7 +544,7 @@ impl Hub {
         {
             match hub_client::dispatch(&mut self.state, &bytes, attachments) {
                 Ok(_) | Err(DispatchError::Decode(DecodeError::InvalidValue("message ID"))) => {}
-                Err(error) => eprintln!("browser: bad message {:?}: {error:?}", bytes.get(4..8)),
+                Err(error) => eprintln!("lara: bad message {:?}: {error:?}", bytes.get(4..8)),
             }
         }
         Ok(std::mem::take(&mut self.state.events))
