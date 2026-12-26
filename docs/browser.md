@@ -225,8 +225,13 @@ release of SenOS ships **no decoder of H.264, H.265 or AAC**. The `webkit` packa
 such decoder is in it; `libheif` stays with its `dav1d` plugin only). Without a decoder WebKit answers that it cannot
 play such a type (**read** in `GStreamerRegistryScanner.cpp`, **untested**).
 
+**Through the GPU** (the owner's decision, 2026-12-26): H.264, H.265, AV1 and VP9 are decoded by the GPU with Vulkan
+Video, Mesa's ANV and GStreamer's `vulkanh264dec`, `vulkanh265dec` and `vulkanav1dec`, which the engine package
+carries. The chip's maker licensed the decoder in it, so this is shipped; it needs MeoOS's Vulkan on a real Intel GPU
+first (**planned**, not built). On a computer without one, those types play only with the downloaded package below.
+
 The patented codecs may only come from someone else, never shipped or hosted by SenOS: Debian's FFmpeg and
-`gstreamer1.0-libav`, Cisco's H.264, or a third party's repository for AAC. They go into the optional package
+`gstreamer1.0-libav`, or a third party's repository for AAC (not Cisco's H.264: the owner, 2026-12-26). They go into the optional package
 `media-codecs`, shared with the Video app; Lara declares `optional-depends = media-codecs:N`. WebKit uses any GStreamer
 decoder of at least marginal rank, so `lara-web` only has to add the package's folder to `GST_PLUGIN_PATH` and its
 libraries to the loader's path, and GStreamer's registry has to be built again. **Planned**, public releases included:
