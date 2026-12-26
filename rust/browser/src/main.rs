@@ -17,12 +17,19 @@ use platform::x11::X11Window as SystemWindow;
 
 type Error = Box<dyn std::error::Error>;
 
+/// What the app asks SenOS for (docs/sandbox-design.md, "Manifest"): the `c3os` note with version 1, size 16
+/// and the request bits of Network (2), Clipboard (3) and Downloads (12). Its engine runs as the same app.
+#[cfg(feature = "senos")]
+#[used]
+#[unsafe(link_section = ".note.c3os")]
+static MANIFEST: [u32; 9] = [5, 16, 1, u32::from_le_bytes(*b"c3os"), 0, 1 | 16 << 16, 1 << 2 | 1 << 3 | 1 << 12, 0, 0];
+
 const DEFAULT_ENGINE: &str = "/data/apps/lara/libexec/lara-web";
 /// The content of the design's 720x460 window: the window system draws a title bar of 26 px above it and a
 /// frame of 1 px on the other three sides.
 const DEFAULT_SIZE: (i32, i32) = (718, 433);
-/// SenOS cannot run the engine yet.
-const HAS_ENGINE: bool = !cfg!(feature = "senos");
+/// The engine runs on SenOS too (its https pages since 26/12): `--no-engine` leaves it out.
+const HAS_ENGINE: bool = true;
 const USAGE: &str = "usage: lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
 environment: LARA_WEB (path of the engine, lara-web)";
 
@@ -56,13 +63,18 @@ fn run() -> Result<(), Error> {
     }
     let path = std::env::var("LARA_WEB").unwrap_or_else(|_| DEFAULT_ENGINE.to_owned());
 
-    // The engine first: one that cannot be started is reported before a window appears.
+    // The window first: on SenOS only a process with a window may ask the user for the network, and the engine's
+    // network process, a helper, never asks (docs/helpers.md).
+    let window = SystemWindow::open("Browser", size.0, size.1)?;
+    #[cfg(feature = "senos")]
+    if engine {
+        platform::senos::ask_network();
+    }
     let engine = if engine {
         engine::Engine::start(&path)?
     } else {
         engine::Engine::absent()
     };
-    let window = SystemWindow::open("Browser", size.0, size.1)?;
     app::App::new(window, engine, theme, &addresses)?.run()
 }
 

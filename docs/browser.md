@@ -267,7 +267,7 @@ files" and is allowed it, to read its libraries in `/lib`; run by its path it ge
 
 ## First run on SenOS
 
-Nothing here has been tried.
+The engine was built on a Linux machine and runs on SenOS since 2026-12-26 (below).
 
 **Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
 `execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
@@ -317,13 +317,20 @@ senfs/build/senfs put big.img -r --parents --mode 755 <tree> /
 make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
 ```
 
-Then, in SenOS:
+**Lara in a desktop session (2026-12-26, QEMU on an M-series Mac, HVF, 2 GB):** Lara opens its window and loads
+https pages (Wikipedia; the YouTube home page through the steps). The engine is on in the SenOS build too (the shell's
+`export` reaches no program, so `LARA_WEB` could not turn it on); `--no-engine` leaves it out. On SenOS Lara:
 
-```sh
-GST_REGISTRY=<file> GST_REGISTRY_UPDATE=no LARA_WEB=/data/apps/lara/libexec/lara-web /opt/lara https://example.com &
-```
+- opens its window first and asks for the network permission from it (`C3_sbx_request`), then starts `lara-web`:
+  WebKit's network process is a helper, and a helper never asks the user;
+- gives `lara-web` `LD_LIBRARY_PATH=<app>/lib`. The app's copy of `libWPEWebKit` starts its processes from the app's
+  `libexec/` under lower-case names (`tools/senos-steps/patch-webkit.py`); the copy in `/usr/lib` starts them from
+  `/usr/lib`, which no app may run, and the engine ends with "unable to spawn a new child process";
+- gives it `GALLIUM_DRIVER=softpipe` (otherwise the web process ends with "Could not create EGL display") and
+  `GIGACAGE_ENABLED=0`, as the steps do.
 
-Naming `LARA_WEB` turns the engine on in the SenOS build.
+Seen in that session: WebKit's disk cache fails on every entry ("Failed to create hard link"), since SenFS has no hard
+links; the YouTube home page takes about 1 GB in the web process with the JIT off.
 
 ## Test programs for the kernel work
 
@@ -471,8 +478,9 @@ page refused the automated browser; the cause is not known.
 
 ## Not done
 
-- `lara-web`: never linked or run. The scroll direction, the key codes, and that WebKit hands frames to
-  `render_buffer` without a GPU are what its headers suggest, not what was seen.
+- WebKit's disk cache on SenOS (needs hard links, or a cache that does without them).
+- The test build of Lara needs "All files" patched into its manifest (`tools/senos-steps/patch-manifest.py`) and a
+  hand-written `pkg.info`: no package of Lara exists yet.
 - The system's dark or light setting does not reach pages.
 - Sound and video on SenOS (nothing tried).
 - Search suggestions, history list, bookmarks, find in page, zoom, private tabs, favicons, clearing history and

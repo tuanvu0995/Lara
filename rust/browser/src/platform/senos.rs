@@ -20,6 +20,9 @@ const CLIP_GET: c_long = 0x1017;
 const WIN_SURFACE: c_long = 0x1018;
 const WIN_CTL: c_long = 0x1019;
 const SETTING_GET_INT: c_long = 0x1020;
+const SBX_REQUEST: c_long = 0x1051;
+const SBX_NETWORK: c_long = 2;
+const SBX_ALLOW: c_long = 1;
 
 // Operations of WIN_CTL.
 const CTL_RESIZABLE: c_long = 1;
@@ -131,6 +134,14 @@ pub fn system_prefers_dark() -> bool {
         )
     };
     status >= 0 && dark != 0
+}
+
+/// Asks for the network permission, with the first-use question if the user has not decided yet. Only a process
+/// with a window may ask, and WebKit's network process is a helper, which never asks: so Lara asks for it, after its
+/// window is open and before the engine starts (docs/helpers.md). A no is not an error: pages then fail to load.
+pub fn ask_network() -> bool {
+    // SAFETY: The call takes a permission number and nothing else.
+    unsafe { call(SBX_REQUEST, [SBX_NETWORK, 0, 0, 0, 0, 0]) == SBX_ALLOW }
 }
 
 /// Text for the kernel: a NUL would end it early, so it is left out.

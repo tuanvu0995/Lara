@@ -67,6 +67,7 @@ static gboolean on_load_failed(WebKitWebView *web, WebKitLoadEvent event, const 
     if (g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
         g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE))
         return TRUE;
+    g_debug("cannot load %s: %s (%s %d)", uri, error->message, g_quark_to_string(error->domain), error->code);
     lara_send(LARA_FAILED, view->id, 0, 0, 0, 0, uri, -1);
     return TRUE; /* lara draws its own view in place of the page */
 }

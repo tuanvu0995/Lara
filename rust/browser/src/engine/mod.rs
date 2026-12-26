@@ -95,8 +95,13 @@ impl Engine {
         let (socket, theirs) = Socket::pair()?;
         // SenOS: WebKit's own sandbox cannot run there, and no program may have memory that is writable and
         // executable until it can ask for it (docs/browser.md).
+        // The app's own copy of WebKit, in lib/ beside libexec/, looks for its processes in the app's libexec/;
+        // the one in /usr/lib would start them from /usr/lib, which no app may run (docs/browser.md).
+        let libs = std::path::Path::new(path).parent().and_then(|dir| dir.parent()).map(|app| app.join("lib"));
+        let libs = libs.as_deref().and_then(|dir| dir.to_str()).unwrap_or("");
         let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
-            &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("JSC_useJIT", "false")]
+            &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("JSC_useJIT", "false"), ("LD_LIBRARY_PATH", libs),
+              ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe")]
         } else {
             &[]
         };
