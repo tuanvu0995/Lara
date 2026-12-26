@@ -95,8 +95,8 @@ impl Engine {
         let (socket, theirs) = Socket::pair()?;
         // SenOS: WebKit's own sandbox cannot run there, and no program may have memory that is writable and
         // executable until it can ask for it (docs/browser.md).
-        // The app's own copy of WebKit, in lib/ beside libexec/, looks for its processes in the app's libexec/;
-        // the one in /usr/lib would start them from /usr/lib, which no app may run (docs/browser.md).
+        // Lara's WebKit (tools/lara-webkit.sh) starts its processes from the app's libexec/, as no app may run
+        // programs of /usr/lib; a copy of it in lib/ beside libexec/ goes before one of the system (docs/browser.md).
         let libs = std::path::Path::new(path).parent().and_then(|dir| dir.parent()).map(|app| app.join("lib"));
         let libs = libs.as_deref().and_then(|dir| dir.to_str()).unwrap_or("");
         let changes: &[(&str, &str)] = if cfg!(feature = "senos") {

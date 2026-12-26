@@ -105,7 +105,7 @@ Needed on Linux (arm64): Rust and a C compiler; for the engine `libwpewebkit-2.0
 tools/lara-web.sh build-browser/web          # builds lara-web
 cd rust/browser && cargo build --release     # builds lara (X11)
 LARA_WEB=$PWD/../../build-browser/web/lara-web ./target/release/lara https://example.com
-tools/browser-senos.sh build-browser/senos   # builds lara for SenOS (static, without an engine)
+tools/browser-senos.sh build-browser/senos [x86_64]   # builds lara for MeoOS (static; ARM64 unless x86_64)
 ```
 
 ```
@@ -216,7 +216,37 @@ characters and one file name outside `A-Z a-z 0-9 . _ - +` (both not needed). Wi
 injected bundle below it (`WEBKIT_INJECTED_BUNDLE_PATH` overrides), data in `/usr/share/wpe-webkit-2.0/`, and every
 program names the loader `/lib/ld-linux-aarch64.so.1`. To move the engine to `/data/apps/webkit/`: an alias of those
 paths in SenOS, a patch of the path strings in the library (the new path is shorter; **untried**), or a WebKit of our
-own (hours of build time).
+own (hours of build time). Lara now builds its own (below).
+
+### Our WebKit
+
+`tools/lara-webkit.sh` builds WPE WebKit 2.54.4 from Debian's source (checked against the checksums of its `.dsc`)
+in a Debian forky container of the target architecture, and `lara-web` against it. No cross compiler: ARM64 builds
+in an ARM64 container (Apple's `container` on an M-series Mac), x86-64 in a Docker container on an x86-64 Linux.
+
+* **The processes' folder and names are set at build time**: `LIBEXEC_INSTALL_DIR=/data/apps/lara/libexec`, and
+  `wpewebprocess`, `wpenetworkprocess`, `wpegpuprocess` in lower case (MeoOS takes no capital in a helper's name).
+  No patch of the built library.
+* **Left out**: speech (and flite), WebXR, gamepads, DRM-protected media, WebDriver, spelling, ATK, the Wayland and
+  DRM platforms, MiniBrowser, introspection, bubblewrap. **Kept**: WebRTC through GStreamer, media capture,
+  WebCodecs, WebAssembly, AVIF, WOFF2: what Meet and Discord use.
+* `tools/lara-engine.py engine <dir> <arm64|amd64> <webkit>` puts it in place of Debian's WebKit and adds what
+  WebRTC loads (`libgstreamer-plugins-bad1.0-0`, `gstreamer1.0-nice`); `tree` and `check` take either architecture.
+
+**Measured** (2026-12-26):
+
+| | ARM64 | x86-64 |
+|---|---|---|
+| build | about 85 min, 6 jobs (M-series Mac) | about 30 min, 32 cores (Xeon E5-2696 v4) |
+| `libWPEWebKit-2.0.so`, stripped | 128 MB | 137 MB (Debian's: 120 MB) |
+| installed engine (`out`) | 131 MB | 140 MB |
+| engine tree, still with Debian's Mesa (LLVM 138 MB, z3 26 MB) | 568 MiB, 539 ELF files | 585 MiB, 542 ELF files |
+| missing libraries (`check`) | none | none |
+| local test page (step 6), `GALLIUM_DRIVER=softpipe`, JIT off | passes (QEMU HVF) | passes (QEMU KVM, kernel of branch `sandbox-system-files`) |
+| `https://en.wikipedia.org/wiki/Cat` (step 6) | loads, 9 frames | loads, 5 frames |
+
+Turning features off barely shrinks the library. Next: Mesa without LLVM for both architectures (about 160 MiB
+less), then perhaps `-Os` and `--gc-sections` (**untried**).
 
 **Codecs** (the owner's decisions, 2026-12-25). Patents, unlike licences, are not settled by open source, so a public
 release of SenOS ships **no decoder of H.264, H.265 or AAC**. The `webkit` package decodes VP8, VP9 (`libvpx`), AV1
@@ -261,8 +291,8 @@ are in `tools/senos-steps/`.
 | 6. **The first page**: a local page through `lara-web`, one frame back over shared memory | passes: the text and background of the page are in the frame (640x360, about 29 s after `lara-web` started); a JavaScript loop ran in 3.4 s with the JIT off |
 
 Step 6 ran on a throwaway kernel (branch `processes-jit` with `/proc/self/maps`, `/dev/urandom` and the scheduling
-calls picked onto it, none of it merged), with the helpers' folder and names patched into a copy of `libWPEWebKit`
-(`tools/senos-steps/patch-webkit.py`). What had stopped it, in order: no `/dev/urandom` (WebKit ends itself), no
+calls picked onto it, none of it merged), with the helpers' folder and names patched into a copy of Debian's
+`libWPEWebKit` (a script since replaced by [Our WebKit](#our-webkit)). What had stopped it, in order: no `/dev/urandom` (WebKit ends itself), no
 `/proc/self/maps` (glibc cannot say where the first thread's stack is, and JavaScriptCore ends the web process), and a
 fault of `lara-web`'s own: a WPE view that is in no window is never drawn.
 
@@ -328,9 +358,9 @@ https pages (Wikipedia; the YouTube home page through the steps). The engine is 
 
 - opens its window first and asks for the network permission from it (`C3_sbx_request`), then starts `lara-web`:
   WebKit's network process is a helper, and a helper never asks the user;
-- gives `lara-web` `LD_LIBRARY_PATH=<app>/lib`. The app's copy of `libWPEWebKit` starts its processes from the app's
-  `libexec/` under lower-case names (`tools/senos-steps/patch-webkit.py`); the copy in `/usr/lib` starts them from
-  `/usr/lib`, which no app may run, and the engine ends with "unable to spawn a new child process";
+- gives `lara-web` `LD_LIBRARY_PATH=<app>/lib`. [Our WebKit](#our-webkit) starts its processes from the app's
+  `libexec/` under lower-case names; Debian's starts them from `/usr/lib`, which no app may run, and the engine ends
+  with "unable to spawn a new child process";
 - gives it `GALLIUM_DRIVER=softpipe` (otherwise the web process ends with "Could not create EGL display") and
   `GIGACAGE_ENABLED=0`, as the steps do.
 

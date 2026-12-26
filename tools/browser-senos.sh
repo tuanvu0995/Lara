@@ -1,11 +1,13 @@
 #!/bin/sh
-# Builds Lara, the browser window, as a program that SenOS runs: a static-PIE Linux program for ARM64 without the
-# engine (docs/browser.md). Needs rustup's target aarch64-unknown-linux-musl and the aarch64-elf cross
-# compiler. Usage: tools/browser-senos.sh <output directory>
+# Builds Lara, the browser window, as a program that MeoOS runs: a static-PIE Linux program for ARM64 or x86-64
+# (docs/browser.md). Needs rustup's target <arch>-unknown-linux-musl and the <arch>-elf cross compiler.
+# Usage: tools/browser-senos.sh <output directory> [aarch64|x86_64]
 set -e
-out=${1:?usage: tools/browser-senos.sh <output directory>}
+out=${1:?usage: tools/browser-senos.sh <output directory> [aarch64|x86_64]}
+arch=${2:-aarch64}
 root=$(cd "$(dirname "$0")/.." && pwd)
-target=aarch64-unknown-linux-musl
+target=$arch-unknown-linux-musl
+export CC="${CC:-$arch-elf-gcc}" AR="${AR:-$arch-elf-ar}"
 PATH="$HOME/.cargo/bin:$PATH"
 crt=$(rustc --print target-libdir --target $target)/self-contained
 # Rust does not make static-PIE programs for this target by itself, so musl's start file for them is named

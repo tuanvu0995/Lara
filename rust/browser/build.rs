@@ -24,6 +24,7 @@ fn main() {
     let tool = |name: &str, host: &str, cross: &str| {
         env::var(name).unwrap_or_else(|_| if senos { cross } else { host }.into())
     };
+    // tools/browser-senos.sh names the cross compiler of the architecture in CC and AR
     let compiler = tool("CC", "cc", "aarch64-elf-gcc");
     let cross_flags: &[&str] = if senos {
         &[

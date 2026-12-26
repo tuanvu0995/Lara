@@ -1,22 +1,32 @@
 #!/usr/bin/env python3
 """Boots SenOS in an emulated QEMU with a disk, signs in as root on the serial console and runs commands.
 Usage: run.py <c3os.elf> <disk.img> <command>...   Env: TIMEOUT (seconds a command may take, default 300),
-CORES (4), MEMORY (2G), HVF=1 (the Mac's own cores), NET=1 (a network card on QEMU's user network). Not sent to the shell: "@sleep N" waits,
+CORES (4), MEMORY (2G), HVF=1 (the Mac's own cores), NET=1 (a network card on QEMU's user network),
+X86=1 (an amd64 kernel, c3os.bin, on a q35 PC; KVM=1 with the host's cores). Not sent to the shell: "@sleep N" waits,
 "@shot FILE" writes the screen as a PNG, "@type TEXT" types on the keyboard and presses Return."""
 import os, socket, subprocess, sys, tempfile, threading, time
 
 kernel, disk, commands = sys.argv[1], sys.argv[2], sys.argv[3:]
 limit = float(os.environ.get('TIMEOUT', '300'))
 monitor_path = tempfile.mktemp()
-machine = (['-M', 'virt,gic-version=3,highmem-ecam=off', '-accel', 'hvf', '-cpu', 'host'] if os.environ.get('HVF')
-           else ['-M', 'virt,gic-version=2', '-cpu', 'cortex-a57'])
-network = (['-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0'] if os.environ.get('NET') else [])
+if os.environ.get('X86'):
+    pc = os.environ.get('KVM')
+    command = ['qemu-system-x86_64', '-M', 'q35' + (',accel=kvm' if pc else ''), '-cpu', 'host' if pc else 'max',
+               '-vga', 'none', '-device', 'virtio-keyboard-pci', '-device', 'virtio-blk-pci,drive=hd0',
+               '-device', 'virtio-rng-pci']
+    network = ['-netdev', 'user,id=n0', '-device', 'virtio-net-pci,netdev=n0']
+else:
+    command = ['qemu-system-aarch64'] + (['-M', 'virt,gic-version=3,highmem-ecam=off', '-accel', 'hvf', '-cpu', 'host']
+               if os.environ.get('HVF') else ['-M', 'virt,gic-version=2', '-cpu', 'cortex-a57']) + \
+              ['-device', 'virtio-keyboard-device', '-global', 'virtio-mmio.force-legacy=false',
+               '-device', 'virtio-blk-device,drive=hd0', '-device', 'virtio-rng-device']
+    network = ['-netdev', 'user,id=n0', '-device', 'virtio-net-device,netdev=n0']
 qemu = subprocess.Popen(
-    ['qemu-system-aarch64'] + machine + ['-smp', os.environ.get('CORES', '4'),
-     '-m', os.environ.get('MEMORY', '2G'), '-kernel', kernel, '-device', 'ramfb', '-device', 'virtio-keyboard-device',
-     '-global', 'virtio-mmio.force-legacy=false', '-drive', f'file={disk},if=none,format=raw,id=hd0',
-     '-device', 'virtio-blk-device,drive=hd0', '-device', 'virtio-rng-device', '-display', 'none', '-serial', 'stdio',
-     '-monitor', f'unix:{monitor_path},server,nowait'] + network, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    command + ['-smp', os.environ.get('CORES', '4'), '-m', os.environ.get('MEMORY', '2G'), '-kernel', kernel,
+               '-device', 'ramfb', '-drive', f'file={disk},if=none,format=raw,id=hd0', '-display', 'none',
+               '-serial', 'stdio', '-monitor', f'unix:{monitor_path},server,nowait']
+    + (network if os.environ.get('NET') else []),
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 out = bytearray()
 
 

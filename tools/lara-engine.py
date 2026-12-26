@@ -4,7 +4,9 @@
 index, and unpacked into a folder of its own.
 
     lara-engine.py toolchain <dir>          a compiler for ARM64 and glib-compile-schemas, of this system's release
-    lara-engine.py engine <dir>             WPE WebKit and what it loads (Debian forky, ARM64): <dir>/root
+    lara-engine.py engine <dir> [arm64|amd64] [<webkit>]
+                                            WPE WebKit and what it loads (Debian forky): <dir>/root; with <webkit>,
+                                            the install folder of tools/lara-webkit.sh in place of Debian's WebKit
     lara-engine.py sysroot <dir> <engine>   the engine's files with its headers, to link against: <dir>/root
     lara-engine.py tree <engine> <tools> <out>   the engine as files of a SenOS disk: no links, no documentation
     lara-engine.py check <tree>             every library that a program of the tree names is in the tree
@@ -14,6 +16,12 @@ import hashlib, lzma, os, re, shutil, struct, subprocess, sys, urllib.request
 
 MIRROR = 'https://deb.debian.org/debian/'
 ENGINE_SUITE = 'forky'
+
+# Debian's architecture -> (directory of libraries, ELF machine, where the loader is asked for)
+ARCHES = {'arm64': ('aarch64-linux-gnu', 183, 'lib/ld-linux-aarch64.so.1'),
+          'amd64': ('x86_64-linux-gnu', 62, 'lib64/ld-linux-x86-64.so.2')}
+# Our own WebKit (tools/lara-webkit.sh) wants WebRTC through GStreamer, which Debian's build leaves out.
+OWN_WEBKIT = ['libgstreamer-plugins-bad1.0-0', 'gstreamer1.0-nice']
 
 # What the engine needs beyond the libraries it links: GL, TLS, fonts, sound and video.
 ENGINE = ['libwpewebkit-2.0-1', 'libc6', 'libegl1', 'libegl-mesa0', 'libgles2', 'libgl1-mesa-dri', 'glib-networking',
@@ -104,7 +112,7 @@ def unpack(packages, names, directory):
 
 def merged_usr(root):
     """Debian's /lib is a link to /usr/lib, which its libraries' linker scripts count on."""
-    for name in ('lib', 'bin', 'sbin'):
+    for name in ('lib', 'lib64', 'bin', 'sbin'):
         os.makedirs(os.path.join(root, 'usr', name), exist_ok=True)
         if not os.path.lexists(os.path.join(root, name)):
             os.symlink('usr/' + name, os.path.join(root, name))
@@ -125,11 +133,29 @@ def toolchain(directory):
     unpack(packages, closure(packages, provides, roots, here | NEVER | own), directory)
 
 
-def engine(directory):
-    packages, provides = index(ENGINE_SUITE, 'arm64')
-    os.makedirs(os.path.join(directory, 'root'), exist_ok=True)
-    merged_usr(os.path.join(directory, 'root'))
-    unpack(packages, closure(packages, provides, ENGINE, NEVER | PATENTED), directory)
+def engine(directory, arch='arm64', webkit=None):
+    if arch not in ARCHES:
+        sys.exit(f'{arch}: not one of {", ".join(ARCHES)}')
+    packages, provides = index(ENGINE_SUITE, arch)
+    root = os.path.join(directory, 'root')
+    os.makedirs(root, exist_ok=True)
+    merged_usr(root)
+    names = closure(packages, provides, ENGINE + (OWN_WEBKIT if webkit else []), NEVER | PATENTED)
+    if webkit:
+        # what Debian's WebKit loads stays; its own files give way to ours
+        names.remove('libwpewebkit-2.0-1')
+    unpack(packages, names, directory)
+    if webkit:
+        subprocess.run(['cp', '-R', os.path.join(webkit, '.') , root], check=True)
+    with open(os.path.join(directory, 'arch.txt'), 'w') as file:
+        file.write(arch + '\n')
+
+
+def arch_of(engine_directory):
+    try:
+        return open(os.path.join(engine_directory, 'arch.txt')).read().strip()
+    except FileNotFoundError:
+        return 'arm64'
 
 
 def sysroot(directory, engine_directory):
@@ -138,20 +164,21 @@ def sysroot(directory, engine_directory):
         os.makedirs(directory, exist_ok=True)
         subprocess.run(['cp', '-a', os.path.join(engine_directory, 'root'), root], check=True)
     merged_usr(root)
-    packages, _ = index(ENGINE_SUITE, 'arm64')
+    packages, _ = index(ENGINE_SUITE, arch_of(engine_directory))
     unpack(packages, DEVELOPMENT, directory)
 
 
 LEFT_OUT = re.compile(r'^(usr/share/(doc|man|locale|lintian|bash-completion|info|gtk-doc|help|i18n|zoneinfo)|'
-                      r'usr/include|usr/lib/aarch64-linux-gnu/(pkgconfig|cmake|gconv|caca)|usr/bin|usr/sbin|var|'
+                      r'usr/include|usr/lib/[^/]+-linux-gnu/(pkgconfig|cmake|gconv|caca)|usr/bin|usr/sbin|var|'
                       # a test browser that needs a window system of its own
-                      r'usr/lib/aarch64-linux-gnu/wpe-webkit-2.0/MiniBrowser)(/|$)|'
+                      r'usr/lib/[^/]+-linux-gnu/wpe-webkit-2.0/MiniBrowser)(/|$)|'
                       # video decoding through VA-API: copies of the whole GL driver, and SenOS has no VA-API
-                      r'usr/lib/aarch64-linux-gnu/dri/.*_drv_video\.so$')
+                      r'usr/lib/[^/]+-linux-gnu/dri/.*_drv_video\.so$')
 
 
 def tree(engine_directory, tools_directory, out):
     root = os.path.realpath(os.path.join(engine_directory, 'root'))
+    loader = ARCHES[arch_of(engine_directory)][2]
 
     def inside(path):
         """The file that `path` of the root stands for, following links as they read inside the root."""
@@ -168,7 +195,7 @@ def tree(engine_directory, tools_directory, out):
         for name in names + [d for d in folders if os.path.islink(os.path.join(folder, d))]:
             path = os.path.join(folder, name)
             relative = os.path.relpath(path, root)
-            if relative in ('lib', 'bin', 'sbin') or LEFT_OUT.match(relative):
+            if relative in ('lib', 'lib64', 'bin', 'sbin') or LEFT_OUT.match(relative):
                 continue
             source = inside(path)
             if not source or not os.path.exists(source):
@@ -194,9 +221,8 @@ def tree(engine_directory, tools_directory, out):
                 if name != soname:
                     del files[name]
     # The loader is asked for by this path, and SenOS has no links.
-    loader = 'usr/lib/ld-linux-aarch64.so.1'
-    if loader in files:
-        files['lib/ld-linux-aarch64.so.1'] = files.pop(loader)
+    if 'usr/' + loader in files:
+        files[loader] = files.pop('usr/' + loader)
     if os.path.exists(out):
         sys.exit(f'{out} exists already')
     for relative, source in files.items():
@@ -217,12 +243,14 @@ def tree(engine_directory, tools_directory, out):
     # Debian keeps the program beside the library and puts a link with an absolute path in usr/bin.
     compile_schemas = next((os.path.join(folder, 'glib-compile-schemas') for folder, _, names in os.walk(tools)
                             if 'glib-compile-schemas' in names
-                            and not os.path.islink(os.path.join(folder, 'glib-compile-schemas'))), None)
+                            and not os.path.islink(os.path.join(folder, 'glib-compile-schemas'))),
+                           shutil.which('glib-compile-schemas'))
     schemas = os.path.join(out, 'usr/share/glib-2.0/schemas')
     if os.path.isdir(schemas):
         if not compile_schemas:
             sys.exit('no glib-compile-schemas among the tools: GLib programs end without the compiled schemas')
-        libraries = ':'.join(os.path.join(tools, 'usr/lib', d) for d in os.listdir(os.path.join(tools, 'usr/lib')))
+        lib = os.path.join(tools, 'usr/lib')
+        libraries = ':'.join(os.path.join(lib, d) for d in os.listdir(lib)) if os.path.isdir(lib) else ''
         subprocess.run([compile_schemas, schemas], env=dict(os.environ, LD_LIBRARY_PATH=libraries), check=True)
     for name in ('tmp', 'root'):
         os.makedirs(os.path.join(out, name), exist_ok=True)
@@ -231,10 +259,10 @@ def tree(engine_directory, tools_directory, out):
 
 
 def dynamic(path):
-    """(the libraries an ARM64 ELF file names, its soname or None), or None for another file."""
+    """(the libraries an ARM64 or x86-64 ELF file names, its soname or None), or None for another file."""
     with open(path, 'rb') as file:
         data = file.read()
-    if data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] != 183:
+    if data[:6] != b'\x7fELF\x02\x01' or struct.unpack_from('<H', data, 18)[0] not in (183, 62):
         return None
     offset, = struct.unpack_from('<Q', data, 32)
     size, count = struct.unpack_from('<HH', data, 54)
@@ -275,7 +303,9 @@ def check(out):
         sys.exit(1)
 
 
-commands = {'toolchain': (toolchain, 1), 'engine': (engine, 1), 'sysroot': (sysroot, 2), 'tree': (tree, 3), 'check': (check, 1)}
-if len(sys.argv) < 2 or sys.argv[1] not in commands or len(sys.argv) != 2 + commands[sys.argv[1]][1]:
+commands = {'toolchain': (toolchain, 1, 1), 'engine': (engine, 1, 3), 'sysroot': (sysroot, 2, 2), 'tree': (tree, 3, 3),
+            'check': (check, 1, 1)}
+if len(sys.argv) < 2 or sys.argv[1] not in commands or not \
+        commands[sys.argv[1]][1] <= len(sys.argv) - 2 <= commands[sys.argv[1]][2]:
     sys.exit(__doc__)
 commands[sys.argv[1]][0](*sys.argv[2:])

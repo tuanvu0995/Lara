@@ -11,7 +11,6 @@
 #include "../../web/lara-web/protocol.h"
 
 extern char **environ;
-#define ENGINE "/data/apps/step6/libexec/lara-web"
 #define WIDTH 640
 #define HEIGHT 360
 #define PAGE "data:text/html,<body style='margin:0;background:%23206040'><h1 style='color:white;font:48px sans-serif;margin:40px'>Lara on SenOS</h1>" \
@@ -35,7 +34,13 @@ int main(int argc, char **argv)
     set_environment();
     if (argc > 1 && !strcmp(argv[1], "jit")) setenv("JSC_useJIT", "true", 1), argc--, argv++;
     const char *url = argc > 1 ? argv[1] : PAGE;
-    setenv("LD_LIBRARY_PATH", "/data/apps/step6/lib", 1);
+    /* the app's folder: where this program is (/data/apps/<id>/app.elf), so that any app can be the test */
+    char app[256], engine[300], libs[300];
+    snprintf(app, sizeof app, "%s", argv[0][0] == '/' ? argv[0] : "/data/apps/step6/app.elf");
+    *strrchr(app, '/') = 0;
+    snprintf(engine, sizeof engine, "%s/libexec/lara-web", app);
+    snprintf(libs, sizeof libs, "%s/lib", app);
+    setenv("LD_LIBRARY_PATH", libs, 1);
     setenv("G_MESSAGES_DEBUG", "all", 0);
     const char *data = getenv("C3_APPDATA");
     printf("page: start, data folder %s\n", data ? data : "(none)");
@@ -44,10 +49,10 @@ int main(int argc, char **argv)
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions, pair[1], LARA_SOCKET_FD);
-    char *arguments[] = { ENGINE, NULL };
+    char *arguments[] = { engine, NULL };
     pid_t pid;
     double started = now_ms();
-    int error = posix_spawn(&pid, ENGINE, &actions, NULL, arguments, environ);
+    int error = posix_spawn(&pid, engine, &actions, NULL, arguments, environ);
     if (error) { printf("page: FAIL cannot start lara-web: %s\n", strerror(error)); return 1; }
     close(pair[1]);
 
@@ -116,7 +121,7 @@ int main(int argc, char **argv)
     FILE *procs = fopen("/proc/procs", "r");
     if (procs) {
         char line[512];
-        while (fgets(line, sizeof line, procs)) if (strstr(line, "step6") || !strncmp(line, "PID", 3)) fputs(line, stdout);
+        while (fgets(line, sizeof line, procs)) if (strstr(line, app) || !strncmp(line, "PID", 3)) fputs(line, stdout);
         fclose(procs);
     }
     printf("page: %d frames%s\n", frames, frames ? ", ok" : ", FAIL");
