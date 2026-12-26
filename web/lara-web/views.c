@@ -228,6 +228,21 @@ static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *decision, We
     return TRUE;
 }
 
+/* Full screen of a page: WebKit fills the view with it, lara makes the window full screen around it. */
+static gboolean on_enter_fullscreen(WebKitWebView *web, struct view *view)
+{
+    (void)web;
+    lara_send(LARA_FULLSCREEN, view->id, 1, 0, 0, 0, NULL, -1);
+    return FALSE;
+}
+
+static gboolean on_leave_fullscreen(WebKitWebView *web, struct view *view)
+{
+    (void)web;
+    lara_send(LARA_FULLSCREEN, view->id, 0, 0, 0, 0, NULL, -1);
+    return FALSE;
+}
+
 static WebKitWebView *on_create(WebKitWebView *web, WebKitNavigationAction *action, struct view *opener)
 {
     (void)action;
@@ -273,6 +288,8 @@ static struct view *view_new(uint32_t id, WebKitWebView *related)
     g_signal_connect(view->web, "authenticate", G_CALLBACK(on_authenticate), view);
     g_signal_connect(view->web, "create", G_CALLBACK(on_create), view);
     g_signal_connect(view->web, "decide-policy", G_CALLBACK(on_policy), view);
+    g_signal_connect(view->web, "enter-fullscreen", G_CALLBACK(on_enter_fullscreen), view);
+    g_signal_connect(view->web, "leave-fullscreen", G_CALLBACK(on_leave_fullscreen), view);
     g_signal_connect(view->web, "close", G_CALLBACK(on_close), view);
     g_hash_table_insert(views, GUINT_TO_POINTER(id), view);
     return view;
@@ -525,6 +542,10 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
     case LARA_RELOAD:    webkit_web_view_reload(web); break;
     case LARA_STOP:      webkit_web_view_stop_loading(web); break;
+    case LARA_UNFULLSCREEN:
+        webkit_web_view_evaluate_javascript(web, "document.fullscreenElement && document.exitFullscreen()", -1, NULL,
+                                            NULL, NULL, NULL, NULL);
+        break;
     case LARA_POINTER:   pointer(wpe, v); break;
     case LARA_SCROLL:
         /* WPE counts up and left as positive; one notch is one discrete step */

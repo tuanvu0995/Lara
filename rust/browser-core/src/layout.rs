@@ -44,7 +44,7 @@ pub struct Tab {
     pub close: Rect,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Layout {
     pub tab_strip: Rect,
     /// Every tab, also those scrolled out of the strip.
@@ -218,6 +218,14 @@ impl Layout {
         layout
     }
 
+    /// A page full screen: nothing but the page.
+    pub fn page_only(width: i32, height: i32) -> Self {
+        Self {
+            page: Rect { x: 0, y: 0, w: width.max(0), h: height.max(0) },
+            ..Self::default()
+        }
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Target {
         if self.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -332,6 +340,14 @@ mod tests {
             "the shown tab comes to the left edge"
         );
         assert_eq!(layout(2, 0, end).scroll, 0);
+    }
+
+    #[test]
+    fn a_full_screen_page_has_the_whole_window() {
+        let layout = Layout::page_only(800, 600);
+        assert_eq!(layout.page, Rect { x: 0, y: 0, w: 800, h: 600 });
+        assert_eq!(layout.hit(10, 10), Target::Page);
+        assert!(layout.tabs.is_empty() && layout.toolbar == Rect::default());
     }
 
     #[test]

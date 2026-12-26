@@ -59,6 +59,7 @@ neither side waits for the other.
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
 | `FRAME_DONE` | the last picture is on screen: the next may be written |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
+| `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
 
@@ -74,6 +75,7 @@ neither side waits for the other.
 | `COPIED` | the page put text on the clipboard |
 | `DOWNLOAD` | a download's state |
 | `ICON` | the page's icon, 12x12 pixels for its tab, or none |
+| `FULLSCREEN` | the page entered (1) or left (0) full screen |
 | `WHERE` | a download waits: may it go to the Downloads folder (lara asks the user's permission) |
 
 Rules:
@@ -429,6 +431,10 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 - **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
   tab), Edit (Cut, Copy, Paste, Select all) and View (Reload, Back, Forward). Back and Forward are dimmed when there
   is nowhere to go; the system adds its own items (Close window, Quit, the Window and Help menus).
+- **Full screen** of a page (a video's button, `requestFullscreen`): the window goes full screen
+  (`win_set_fullscreen`, allowed right after the click) and the page alone fills it, without tabs or toolbar. Esc, the
+  page, or the system (Leader, focus loss) ends it; lara-web reports `FULLSCREEN`, lara answers `UNFULLSCREEN` when
+  the system ended it first.
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
   `http` and for a refused certificate. One click selects the whole address.
 - **Address or search** (`browser_core::search`, in this order):

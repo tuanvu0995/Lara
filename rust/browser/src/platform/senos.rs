@@ -24,6 +24,7 @@ const SETTING_GET_INT: c_long = 0x1020;
 const SBX_REQUEST: c_long = 0x1051;
 const SBX_NETWORK: c_long = 2;
 const SBX_FILES_DOWNLOADS: c_long = 12;
+const WIN_SET_FULLSCREEN: c_long = 0x103D;
 const SBX_ALLOW: c_long = 1;
 
 // Operations of WIN_CTL.
@@ -259,7 +260,7 @@ impl SenosWindow {
         let (min_w, min_h) = (MIN_SIZE.0 + 2, MIN_SIZE.1 + bar + 1);
         window.control(CTL_MIN_SIZE, [min_w.into(), min_h.into(), 0, 0]);
         window.control(CTL_RESIZABLE, [0; 4]);
-        window.full_screen = window.is_full_screen();
+        window.full_screen = window.state_full_screen();
         Ok(window)
     }
 
@@ -268,7 +269,7 @@ impl SenosWindow {
         unsafe { call(WIN_CTL, [self.id, operation, a, b, c, d]) }
     }
 
-    fn is_full_screen(&self) -> bool {
+    fn state_full_screen(&self) -> bool {
         let mut rect = [0i32; 4];
         // SAFETY: A place for `struct win_rect`.
         let state = unsafe { call(WIN_CTL, [self.id, CTL_STATE, (&raw mut rect) as c_long, 0, 0, 0]) };
@@ -359,7 +360,7 @@ impl SenosWindow {
                 }
                 self.surface = surface;
                 self.edge = frame_edge(surface.w);
-                self.full_screen = self.is_full_screen();
+                self.full_screen = self.state_full_screen();
                 let (width, height) = self.size();
                 Event::Resize { width, height }
             }
@@ -402,6 +403,15 @@ impl Window for SenosWindow {
 
     fn frame_edge(&self) -> i32 {
         self.edge
+    }
+
+    fn set_full_screen(&mut self, on: bool) -> bool {
+        // SAFETY: Two numbers.
+        unsafe { call(WIN_SET_FULLSCREEN, [self.id, c_long::from(on), 0, 0, 0, 0]) == 0 }
+    }
+
+    fn is_full_screen(&self) -> bool {
+        self.full_screen
     }
 
     fn may_use_downloads(&mut self) -> bool {

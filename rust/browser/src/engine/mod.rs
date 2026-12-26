@@ -67,6 +67,8 @@ pub enum EngineEvent {
     SetClipboard(String),
     /// A download waits to know whether it may go to the Downloads folder (`Engine::answer_folder`).
     AskFolder(u64),
+    /// A page entered (true) or left full screen.
+    FullScreen(u64, bool),
 }
 
 /// A running engine.
@@ -292,6 +294,10 @@ impl Engine {
         self.send(Command::Folder, 0, [download as i32, i32::from(allowed), 0, 0], "")
     }
 
+    pub fn leave_full_screen(&mut self, view: u64) -> Result<(), Error> {
+        self.send(Command::Unfullscreen, view, [0; 4], "")
+    }
+
     pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
         self.send(Command::Theme, 0, [i32::from(dark), 0, 0, 0], "")
     }
@@ -321,6 +327,7 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
         report::CLOSED => events.push(EngineEvent::Closed(id)),
         report::COPIED => events.push(EngineEvent::SetClipboard(text)),
         report::WHERE => events.push(EngineEvent::AskFolder(first as u64)),
+        report::FULLSCREEN => events.push(EngineEvent::FullScreen(id, first != 0)),
         report::DOWNLOAD => {
             let (name, error) = text.split_once('\n').unwrap_or((&text, ""));
             let status = match second {

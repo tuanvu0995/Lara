@@ -77,6 +77,8 @@ pub struct App<W: Window> {
     click_count: i32,
     focused: bool,
     title: String,
+    /// The view whose page is full screen; the window is then full screen without bars.
+    page_full_screen: Option<u64>,
     /// The spec of the top bar's menus last given to the system.
     menus: String,
     dirty: bool,
@@ -127,6 +129,7 @@ impl<W: Window> App<W> {
             click_count: 1,
             focused: true,
             title: String::new(),
+            page_full_screen: None,
             menus: String::new(),
             dirty: true,
             quit: false,
@@ -194,6 +197,11 @@ impl<W: Window> App<W> {
     fn relayout(&mut self) {
         let (width, height) = self.window.size();
         let scroll = self.layout.scroll;
+        if self.page_full_screen.is_some() {
+            self.layout = Layout::page_only(width, height);
+            self.dirty = true;
+            return;
+        }
         let bar = self.window.title_bar();
         if bar > 0 {
             self.layout = Layout::under_title_bar(width, height, bar, &METRICS);
@@ -209,6 +217,29 @@ impl<W: Window> App<W> {
             &METRICS,
         );
         self.dirty = true;
+    }
+
+    /// A page entered or left full screen: the window follows, without bars.
+    fn page_full_screen(&mut self, view: u64, on: bool) -> Result<(), Error> {
+        if on {
+            if Some(view) != self.view() || !self.window.set_full_screen(true) {
+                // Not the tab in front, or the system refused (no recent click): the page stays in its area.
+                return Ok(());
+            }
+            self.close_popups();
+            self.page_full_screen = Some(view);
+        } else if self.page_full_screen == Some(view) {
+            self.page_full_screen = None;
+            self.window.set_full_screen(false);
+        } else {
+            return Ok(());
+        }
+        // The window's size changes too (WIN_EV_RESIZE), but the bars go away now.
+        self.relayout();
+        if let Some(view) = self.view() {
+            self.engine.resize(view, self.page_size())?;
+        }
+        Ok(())
     }
 
     fn new_tab(&mut self) -> Result<(), Error> {
@@ -410,6 +441,11 @@ impl<W: Window> App<W> {
             Event::Theme { .. } => {}
             Event::Menu(index) => self.top_menu(index)?,
             Event::Resize { .. } => {
+                // The system ended full screen (Esc of the system, focus loss): the page leaves it too.
+                if let Some(view) = self.page_full_screen.filter(|_| !self.window.is_full_screen()) {
+                    self.page_full_screen = None;
+                    self.engine.leave_full_screen(view)?;
+                }
                 self.close_popups();
                 self.relayout();
                 if let Some(view) = self.view() {
@@ -739,6 +775,7 @@ impl<W: Window> App<W> {
                 self.dirty = true;
             }
             EngineEvent::Download(job) => self.download_changed(*job),
+            EngineEvent::FullScreen(view, on) => self.page_full_screen(view, on)?,
             EngineEvent::AskFolder(download) => {
                 let allowed = self.window.may_use_downloads();
                 self.engine.answer_folder(download, allowed)?;
@@ -886,9 +923,11 @@ impl<W: Window> App<W> {
             .filter(|_| cover == PageCover::None && self.menu.is_none() && !self.downloads.open);
         let mut canvas = std::mem::take(&mut self.canvas);
         let mut painter = Painter::new(&mut canvas, width, height);
-        chrome.draw_bars(&mut painter);
-        chrome.draw_over_page(&mut painter, cover, progress, link);
-        self.draw_title_bar(&mut painter, &labels);
+        if self.page_full_screen.is_none() {
+            chrome.draw_bars(&mut painter);
+            chrome.draw_over_page(&mut painter, cover, progress, link);
+            self.draw_title_bar(&mut painter, &labels);
+        }
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);
         }

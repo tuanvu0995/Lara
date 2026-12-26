@@ -34,6 +34,7 @@ pub enum Command {
     /// value[0]: 1 dark, 0 light, for `prefers-color-scheme`.
     Theme,
     Folder,
+    Unfullscreen,
 }
 
 /// Numbers of what the engine sends.
@@ -57,6 +58,8 @@ pub mod report {
     pub const ICON: u32 = 116;
     /// value[0] = download id: may it go to the Downloads folder (`Command::Folder` answers).
     pub const WHERE: u32 = 117;
+    /// value[0] = 1: the page shows something full screen, 0: no longer.
+    pub const FULLSCREEN: u32 = 118;
 }
 
 /// The side of a page's icon (`report::ICON`).

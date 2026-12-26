@@ -36,6 +36,14 @@ pub trait Window {
     }
     /// How wide the tabs in the title bar are, from the window's column `titletabs::STRIP_X`.
     fn set_tabs_width(&mut self, _width: i32) {}
+    /// Covers the whole screen, or no longer; false if the system refused.
+    fn set_full_screen(&mut self, _on: bool) -> bool {
+        false
+    }
+    /// Is the window full screen now?
+    fn is_full_screen(&self) -> bool {
+        false
+    }
     /// May downloads go to the user's Downloads folder? The system may ask the user, once.
     fn may_use_downloads(&mut self) -> bool {
         true

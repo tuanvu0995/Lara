@@ -40,6 +40,7 @@ enum {
     LARA_RETRY,       /* download id */
     LARA_THEME,       /* 1 dark, 0 light: what pages get as prefers-color-scheme */
     LARA_FOLDER,      /* download id, 1: it may go to the Downloads folder, 0: not (the answer to LARA_WHERE) */
+    LARA_UNFULLSCREEN, /* the window left full screen: so does the page */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -68,6 +69,7 @@ enum {
     LARA_ICON,        /* side; text: the page's icon, side x side pixels 0xAARRGGBB (not premultiplied, native
                        * byte order, rows top first), or empty for none; sent when the page's icons change */
     LARA_WHERE,       /* download id: may it go to the Downloads folder? lara asks the user's permission once */
+    LARA_FULLSCREEN,  /* 1: the page shows something full screen (a video), 0: no longer */
 };
 
 #define LARA_ICON_SIDE 12
