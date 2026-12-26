@@ -36,9 +36,37 @@ pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
             ..area
         };
         painter.text(BODY, inner.x, inner.y, inner.h, label, color);
-        let width = shortcut.len() as i32 * gfx::advance(SMALL);
-        painter.text(SMALL, inner.x + inner.w - width, inner.y, inner.h, shortcut, hint);
+        draw_keys(painter, shortcut, inner, hint);
     }
+}
+
+/// The shortcut at the right end of a menu row, as the system's menus draw it (gui/compositor.c, `draw_keys`):
+/// on MeoOS a shortcut with the Leader key starts with the paw instead of "Ctrl".
+fn draw_keys(painter: &mut Painter<'_>, keys: &str, inner: Rect, color: u32) {
+    const PAW: i32 = 12;
+    const PAW_GAP: i32 = 2;
+    let advance = gfx::advance(SMALL);
+    match leader_text(keys) {
+        Some(rest) if cfg!(feature = "senos") => {
+            let x = inner.x + inner.w - rest.len() as i32 * advance - PAW_GAP - PAW;
+            painter.icon_at(PAW, "leader", x, inner.y + (inner.h - PAW) / 2, color);
+            painter.text(SMALL, x + PAW + PAW_GAP, inner.y, inner.h, rest, color);
+        }
+        _ => {
+            painter.text(SMALL, inner.x + inner.w - keys.len() as i32 * advance, inner.y, inner.h, keys, color);
+        }
+    }
+}
+
+/// What follows the paw in a shortcut with the Leader key, or `None`: the rule of gui/appmenu.c,
+/// `appmenu_leader_text` ("Ctrl+" and one character, Shift or not; Leader counts as Ctrl with a character only).
+fn leader_text(keys: &str) -> Option<&str> {
+    if let Some(rest) = keys.strip_prefix("Leader") {
+        return Some(rest);
+    }
+    let key = keys.strip_prefix("Ctrl+")?;
+    let key = key.strip_prefix("Shift+").unwrap_or(key);
+    (key.chars().count() == 1).then(|| &keys[4..])
 }
 
 pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &Jobs, pointer: (i32, i32)) {
