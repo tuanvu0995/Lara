@@ -423,6 +423,9 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 - **Toolbar**: back, forward, reload (stop while loading), the address and the menu button (New tab,
   Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
+- **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
+  tab), Edit (Cut, Copy, Paste, Select all) and View (Reload, Back, Forward). Back and Forward are dimmed when there
+  is nowhere to go; the system adds its own items (Close window, Quit, the Window and Help menus).
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
   `http` and for a refused certificate. One click selects the whole address.
 - **Address or search** (`browser_core::search`, in this order):

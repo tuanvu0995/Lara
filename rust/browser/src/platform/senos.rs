@@ -15,6 +15,7 @@ const WIN_FD: c_long = 0x100A;
 const WIN_CREATE: c_long = 0x1010;
 const WIN_WAIT: c_long = 0x1013;
 const WIN_SET_TITLE: c_long = 0x1014;
+const WIN_SET_MENUS: c_long = 0x1015;
 const CLIP_SET: c_long = 0x1016;
 const CLIP_GET: c_long = 0x1017;
 const WIN_SURFACE: c_long = 0x1018;
@@ -38,6 +39,7 @@ const EV_MOUSE_UP: u8 = 5;
 const EV_SCROLL: u8 = 6;
 const EV_CLOSE: u8 = 7;
 const EV_FOCUS: u8 = 8;
+const EV_MENU: u8 = 9;
 const EV_RESIZE: u8 = 10;
 /// `C3_win_create_ex`, with `struct win_opts`.
 const WIN_CREATE_EX: c_long = 0x101F;
@@ -345,6 +347,7 @@ impl SenosWindow {
             EV_CLOSE => Event::Close,
             EV_FOCUS => Event::Focus(raw.down != 0),
             EV_THEME => Event::Theme { dark: raw.down != 0 },
+            EV_MENU => Event::Menu(raw.key),
             EV_RESIZE => {
                 let mut surface = Surface::default();
                 // SAFETY: A place for the surface.
@@ -455,6 +458,12 @@ impl Window for SenosWindow {
         let title = c_text(title);
         // SAFETY: A NUL-terminated string.
         unsafe { call(WIN_SET_TITLE, [self.id, title.as_ptr() as c_long, 0, 0, 0, 0]) };
+    }
+
+    fn set_menus(&mut self, spec: &str) {
+        let spec = c_text(spec);
+        // SAFETY: A NUL-terminated string.
+        unsafe { call(WIN_SET_MENUS, [self.id, spec.as_ptr() as c_long, 0, 0, 0, 0]) };
     }
 
     fn set_clipboard(&mut self, text: &str) {

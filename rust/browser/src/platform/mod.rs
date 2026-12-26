@@ -36,4 +36,6 @@ pub trait Window {
     }
     /// How wide the tabs in the title bar are, from the window's column `titletabs::STRIP_X`.
     fn set_tabs_width(&mut self, _width: i32) {}
+    /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
+    fn set_menus(&mut self, _spec: &str) {}
 }

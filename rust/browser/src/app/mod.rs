@@ -22,6 +22,7 @@ mod downloads;
 mod menus;
 mod settings;
 mod title_bar;
+mod top_menus;
 
 use browser_core::menu::Menu;
 use browser_core::search;
@@ -76,6 +77,8 @@ pub struct App<W: Window> {
     click_count: i32,
     focused: bool,
     title: String,
+    /// The spec of the top bar's menus last given to the system.
+    menus: String,
     dirty: bool,
     quit: bool,
 }
@@ -124,6 +127,7 @@ impl<W: Window> App<W> {
             click_count: 1,
             focused: true,
             title: String::new(),
+            menus: String::new(),
             dirty: true,
             quit: false,
         };
@@ -402,6 +406,7 @@ impl<W: Window> App<W> {
                 self.dirty = true;
             }
             Event::Theme { .. } => {}
+            Event::Menu(index) => self.top_menu(index)?,
             Event::Resize { .. } => {
                 self.close_popups();
                 self.relayout();
@@ -903,6 +908,7 @@ impl<W: Window> App<W> {
             self.window.set_title(&title);
             self.title = title;
         }
+        self.update_menus();
     }
 }
 

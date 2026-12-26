@@ -118,7 +118,7 @@ impl<W: Window> App<W> {
         Ok(())
     }
 
-    fn run_command(&mut self, command: Command) -> Result<(), Error> {
+    pub(super) fn run_command(&mut self, command: Command) -> Result<(), Error> {
         match command {
             Command::Back => self.go(-1)?,
             Command::Forward => self.go(1)?,

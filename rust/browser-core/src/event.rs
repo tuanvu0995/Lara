@@ -79,6 +79,8 @@ pub enum Event {
     Theme {
         dark: bool,
     },
+    /// An item of the top bar's menus was chosen: its number among the item lines given to `set_menus`.
+    Menu(u32),
 }
 
 /// Counts double and triple clicks from button presses.
