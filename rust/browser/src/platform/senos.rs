@@ -63,8 +63,11 @@ const CLIPBOARD_MAX: usize = 64 * 1024;
 /// The smallest size the user can drag the window to.
 const MIN_SIZE: (i32, i32) = (320, 200);
 
-/// The page every process can read (include/c3os_syscall.h, `struct c3_syspage`), up to the screen's size.
+/// The page every process can read (include/c3os_syscall.h, `struct c3_syspage`), up to the screen's size, at C3_SYSPAGE (arch/<arch>/abi.h).
+#[cfg(target_arch = "aarch64")]
 const SYSPAGE: usize = 0x1_3F00_0000;
+#[cfg(target_arch = "x86_64")]
+const SYSPAGE: usize = 0x3F40_0000;
 
 #[repr(C)]
 struct SysPage {
