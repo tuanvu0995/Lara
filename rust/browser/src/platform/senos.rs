@@ -50,6 +50,8 @@ const CTL_STATE: c_long = 5;
 /// `WIN_CTL` 18: the width of the strip of tabs in the title bar.
 const CTL_TABS_WIDTH: c_long = 18;
 const EV_MOUSE_LEAVE: u8 = 13;
+/// `WIN_EV_THEME`: the system's light or dark look changed (down = 1 dark).
+const EV_THEME: u8 = 16;
 const MOD_SHIFT: u8 = 1;
 const MOD_CTRL: u8 = 2;
 const MOD_ALT: u8 = 4;
@@ -342,6 +344,7 @@ impl SenosWindow {
             },
             EV_CLOSE => Event::Close,
             EV_FOCUS => Event::Focus(raw.down != 0),
+            EV_THEME => Event::Theme { dark: raw.down != 0 },
             EV_RESIZE => {
                 let mut surface = Surface::default();
                 // SAFETY: A place for the surface.

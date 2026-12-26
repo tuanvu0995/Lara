@@ -51,6 +51,8 @@ fn run() -> Result<(), Error> {
     #[cfg(not(feature = "senos"))]
     let dark = true;
     let mut theme = if dark { &theme::DARK } else { &theme::LIGHT };
+    // A look named on the command line stays; else it follows the system's as it changes.
+    let mut follows_system = true;
     let mut size = DEFAULT_SIZE;
     let mut addresses = Vec::new();
     // Naming the engine asks for the engine, also where none runs yet: how it is brought up (docs/browser.md).
@@ -58,8 +60,8 @@ fn run() -> Result<(), Error> {
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            "--light" => theme = &theme::LIGHT,
-            "--dark" => theme = &theme::DARK,
+            "--light" => (theme, follows_system) = (&theme::LIGHT, false),
+            "--dark" => (theme, follows_system) = (&theme::DARK, false),
             "--size" => size = arguments.next().and_then(|size| parse_size(&size)).ok_or(USAGE)?,
             "--no-engine" => engine = false,
             option if option.starts_with('-') => return Err(USAGE.into()),
@@ -80,7 +82,11 @@ fn run() -> Result<(), Error> {
     } else {
         engine::Engine::absent()
     };
-    app::App::new(window, engine, theme, &addresses)?.run()
+    let mut app = app::App::new(window, engine, theme, &addresses)?;
+    if follows_system {
+        app.follow_system_theme();
+    }
+    app.run()
 }
 
 fn main() {

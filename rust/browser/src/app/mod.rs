@@ -15,7 +15,7 @@ use crate::engine::{Engine, EngineEvent};
 use crate::gfx::Painter;
 use crate::platform::Window;
 use crate::popup;
-use crate::theme::{METRICS, Theme};
+use crate::theme::{self, METRICS, Theme};
 
 mod clipboard;
 mod downloads;
@@ -50,6 +50,8 @@ pub struct App<W: Window> {
     /// None without an engine, which alone reports pages that fail.
     diagnoser: Option<Diagnoser>,
     theme: &'static Theme,
+    /// Whether the look follows the system's; not when the command line chose one.
+    follows_system: bool,
     tabs: Tabs<Tab>,
     layout: Layout,
     canvas: Vec<u32>,
@@ -79,6 +81,11 @@ pub struct App<W: Window> {
 }
 
 impl<W: Window> App<W> {
+    /// Follows the system's light and dark looks as they change.
+    pub fn follow_system_theme(&mut self) {
+        self.follows_system = true;
+    }
+
     pub fn new(window: W, engine: Engine, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
         let (width, height) = window.size();
         let bar = window.title_bar();
@@ -94,6 +101,7 @@ impl<W: Window> App<W> {
             diagnoser: engine.is_present().then(Diagnoser::new).transpose()?,
             engine,
             theme,
+            follows_system: false,
             tabs: Tabs::default(),
             layout: match bar {
                 0 => Layout::new(width, height, 1, 0, 0, &METRICS),
@@ -389,6 +397,11 @@ impl<W: Window> App<W> {
             Event::Close => self.quit = true,
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
+            Event::Theme { dark } if self.follows_system => {
+                self.theme = if dark { &theme::DARK } else { &theme::LIGHT };
+                self.dirty = true;
+            }
+            Event::Theme { .. } => {}
             Event::Resize { .. } => {
                 self.close_popups();
                 self.relayout();

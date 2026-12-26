@@ -75,6 +75,10 @@ pub enum Event {
     },
     /// The user asked to close the window.
     Close,
+    /// The system switched between its light and dark looks.
+    Theme {
+        dark: bool,
+    },
 }
 
 /// Counts double and triple clicks from button presses.

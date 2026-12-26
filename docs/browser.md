@@ -112,8 +112,9 @@ tools/browser-senos.sh build-browser/senos [x86_64]   # builds lara for MeoOS (s
 lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
 ```
 
-`LARA_WEB` overrides the path of `lara-web`. One tab is opened per address. The default is the dark theme at
-718x433: the content of the design's 720x460 window. The window's title is the page's title alone.
+`LARA_WEB` overrides the path of `lara-web`. One tab is opened per address. The look is the system's (on MeoOS
+`ui.dark`, followed live through `WIN_EV_THEME`; elsewhere dark) unless `--light` or `--dark` fixes it; the size
+is 718x433: the content of the design's 720x460 window. The window's title is the page's title alone.
 
 Tests of the pure logic: `cargo test --manifest-path rust/browser-core/Cargo.toml`.
 
