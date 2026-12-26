@@ -27,12 +27,14 @@ static void say(int fd, uint32_t type, uint32_t view, int a, int b, const char *
     if (send(fd, packet, sizeof header + length, 0) < 0) printf("page: send: %s\n", strerror(errno));
 }
 
-/* app.elf        the JIT off
+/* app.elf [jit] [url]
+ * app.elf        the JIT off
  * app.elf jit    the JIT left on: WebKit's web process needs the jit right for it (app.jit) */
 int main(int argc, char **argv)
 {
     set_environment();
-    if (argc > 1 && !strcmp(argv[1], "jit")) setenv("JSC_useJIT", "true", 1);
+    if (argc > 1 && !strcmp(argv[1], "jit")) setenv("JSC_useJIT", "true", 1), argc--, argv++;
+    const char *url = argc > 1 ? argv[1] : PAGE;
     setenv("LD_LIBRARY_PATH", "/data/apps/step6/lib", 1);
     setenv("G_MESSAGES_DEBUG", "all", 0);
     const char *data = getenv("C3_APPDATA");
@@ -50,7 +52,7 @@ int main(int argc, char **argv)
     close(pair[1]);
 
     const uint32_t *pixels = NULL;
-    int width = 0, height = 0, frames = 0, titled = 0;
+    int width = 0, height = 0, frames = 0, titled = 0, loaded = 0;
     for (;;) {
         struct pollfd ready = { pair[0], POLLIN, 0 };
         if (poll(&ready, 1, 1000) <= 0) {
@@ -82,10 +84,12 @@ int main(int argc, char **argv)
         double at = (now_ms() - started) / 1000;
         printf("page: %6.1f s  message %u view %u  %d %d %d %d  %.60s\n", at, h.type, h.view, h.value[0], h.value[1], h.value[2], h.value[3], text);
         if (h.type == LARA_TITLE && !strncmp(text, "loop", 4)) titled = 1;
+        if (h.type == LARA_LOADING && h.value[0] == 0) loaded = 1;
+        if (h.type == LARA_FAILED) { printf("page: FAIL the load failed (%s): %s\n", h.value[0] ? "certificate" : "other", text); break; }
         if (h.type == LARA_HELLO) {
             say(pair[0], LARA_CREATE, 1, WIDTH, HEIGHT, NULL);
             say(pair[0], LARA_SHOW, 1, 1, 0, NULL);
-            say(pair[0], LARA_LOAD, 1, 0, 0, PAGE);
+            say(pair[0], LARA_LOAD, 1, 0, 0, url);
         } else if (h.type == LARA_SURFACE) {
             struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
             if (!rights || rights->cmsg_type != SCM_RIGHTS) { puts("page: FAIL no descriptor with the surface"); return 1; }
@@ -105,7 +109,8 @@ int main(int argc, char **argv)
             if (f) { fwrite(pixels, 4, (size_t)width * height, f); fclose(f); printf("page: wrote %s %dx%d\n", path, width, height); }
             else printf("page: cannot write %s: %s\n", path, strerror(errno));
             say(pair[0], LARA_FRAME_DONE, 1, 0, 0, NULL);
-            if ((pixels[corner] & 0xffffff) == 0x206040 && titled) break;
+            /* the local page says when its script has run; another page: some frames after it has finished */
+            if (url != PAGE ? loaded && frames > 1 : (pixels[corner] & 0xffffff) == 0x206040 && titled) break;
         }
     }
     FILE *procs = fopen("/proc/procs", "r");

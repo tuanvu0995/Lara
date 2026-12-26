@@ -219,7 +219,9 @@ def tree(engine_directory, tools_directory, out):
                             if 'glib-compile-schemas' in names
                             and not os.path.islink(os.path.join(folder, 'glib-compile-schemas'))), None)
     schemas = os.path.join(out, 'usr/share/glib-2.0/schemas')
-    if compile_schemas and os.path.isdir(schemas):
+    if os.path.isdir(schemas):
+        if not compile_schemas:
+            sys.exit('no glib-compile-schemas among the tools: GLib programs end without the compiled schemas')
         libraries = ':'.join(os.path.join(tools, 'usr/lib', d) for d in os.listdir(os.path.join(tools, 'usr/lib')))
         subprocess.run([compile_schemas, schemas], env=dict(os.environ, LD_LIBRARY_PATH=libraries), check=True)
     for name in ('tmp', 'root'):
