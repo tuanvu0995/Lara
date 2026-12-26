@@ -75,6 +75,9 @@ static void use_library_package(const char *cache)
         { "GIO_MODULE_DIR", LIBRARY "/lib/gio/modules" },            /* TLS (glib-networking), proxies */
         { "GSETTINGS_SCHEMA_DIR", LIBRARY "/share/glib-2.0/schemas" },
         { "FONTCONFIG_FILE", LIBRARY "/etc/fonts/fonts.conf" },
+        /* where fonts.conf's relative includes (conf.d) are looked for; without it fontconfig looks in /etc/fonts,
+         * which MeoOS does not have: no font aliases and no ascent or descent, and large text is cut at the top */
+        { "FONTCONFIG_PATH", LIBRARY "/etc/fonts" },
         { "XKB_CONFIG_ROOT", LIBRARY "/share/xkeyboard-config-2" },
         { "GST_PLUGIN_SYSTEM_PATH", LIBRARY "/lib/gstreamer-1.0" },
         /* FFmpeg's decoders, when the user has downloaded them; GStreamer works without the folder */
