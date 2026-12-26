@@ -9,6 +9,11 @@ mod gfx;
 mod platform;
 mod popup;
 mod theme;
+/// The system's widget for tabs in the title bar (needs only `core` and `alloc`).
+#[allow(dead_code, clippy::all)]
+#[path = "../../../../rust/meokit/src/titletabs.rs"]
+mod titletabs;
+extern crate alloc;
 
 #[cfg(feature = "senos")]
 use platform::senos::SenosWindow as SystemWindow;

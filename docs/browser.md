@@ -407,6 +407,14 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 - **Tabs**, 160 px wide and 15 characters of title. When they do not fit they shrink to 64 px (the shown one to
   96 px, and only it keeps its close button), then the strip scrolls. A middle click closes a tab; the wheel
   over the strip changes tab. Pages that ask for a new tab get one. Closing the last tab closes the window.
+- **Tabs in the title bar** (MeoOS, interface 5 and later): the window is made with `WIN_F_TITLE_TABS`
+  (`C3_win_create_ex`) and the tabs sit in the 26 px title bar beside the window buttons instead of in a strip of
+  their own; the system's widget `rust/meokit/src/titletabs.rs` (included by path) lays them out, moves them when
+  dragged and draws them; `app/title_bar.rs` feeds it the pointer and does what it asks (select, close, new, move).
+  When they do not fit, an arrow opens Lara's own list of all tabs (216 px, the shown one ticked); a right click
+  opens the tab menu. Lara tells the system how wide the strip is (`WIN_CTL` 18) so the rest of the bar still
+  drags the window. In full screen there is no bar and no tabs. Where the system has no such bar (X11, older
+  MeoOS) the strip above stays.
 - **Toolbar**: back, forward, reload (stop while loading), the address and the menu button (New tab,
   Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.

@@ -145,6 +145,11 @@ impl<'a> Painter<'a> {
         self.icon_sized(size, &name, area, color);
     }
 
+    /// An icon of `size` pixels with its top left corner at (x, y).
+    pub fn icon_at(&mut self, size: c_int, name: &str, x: i32, y: i32, color: u32) {
+        self.icon_sized(size, &c_text(name), Rect { x, y, w: size, h: size }, color);
+    }
+
     /// The large form of an icon that has one.
     pub fn large_icon(&mut self, name: &str, area: Rect, color: u32) {
         self.icon_sized(28, &c_text(name), area, color);

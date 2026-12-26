@@ -3,7 +3,7 @@
 //! (include/c3os_syscall.h, docs/syscall-design.md).
 
 use std::collections::VecDeque;
-use std::ffi::{CString, c_long};
+use std::ffi::{CString, c_char, c_long};
 use std::time::Instant;
 
 use browser_core::event::{Button, Event, Key, Modifiers};
@@ -39,6 +39,16 @@ const EV_SCROLL: u8 = 6;
 const EV_CLOSE: u8 = 7;
 const EV_FOCUS: u8 = 8;
 const EV_RESIZE: u8 = 10;
+/// `C3_win_create_ex`, with `struct win_opts`.
+const WIN_CREATE_EX: c_long = 0x101F;
+/// `WIN_F_TITLE_TABS`: the app's tabs in the title bar (MeoOS docs/gui.md, "Tabs in the title bar").
+const WIN_F_TITLE_TABS: u32 = 256;
+/// The rows of the title bar, which such a window's surface begins with (`titletabs::BAR_H`).
+const BAR_ROWS: i32 = 26;
+/// `WIN_CTL` 5: the window's state, bit 1 full screen.
+const CTL_STATE: c_long = 5;
+/// `WIN_CTL` 18: the width of the strip of tabs in the title bar.
+const CTL_TABS_WIDTH: c_long = 18;
 const EV_MOUSE_LEAVE: u8 = 13;
 const MOD_SHIFT: u8 = 1;
 const MOD_CTRL: u8 = 2;
@@ -75,6 +85,18 @@ fn frame_edge(width: i32) -> i32 {
     // SAFETY: The kernel maps the page read-only into every process.
     let screen = unsafe { (&raw const (*(SYSPAGE as *const SysPage)).screen_w).read_volatile() };
     i32::from(width < screen)
+}
+
+/// `struct win_opts`, its first version.
+#[repr(C)]
+struct WinOptions {
+    size: u32,
+    flags: u32,
+    title: *const c_char,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
 }
 
 /// `struct c3_surface`: the window's pixels, mapped into this process.
@@ -155,6 +177,12 @@ pub struct SenosWindow {
     events_fd: i32,
     /// See `frame_edge`; 0 while maximized.
     edge: i32,
+    /// Made with `WIN_F_TITLE_TABS`: the surface begins with the title bar's rows.
+    title_tabs: bool,
+    /// Full screen has no title bar.
+    full_screen: bool,
+    /// The width last given for the strip of tabs.
+    tabs_width: i32,
     /// Events that were handed over and not yet taken.
     queue: VecDeque<Event>,
     received: String,
@@ -168,20 +196,36 @@ impl SenosWindow {
     pub fn open(title: &str, width: i32, height: i32) -> Result<Self, String> {
         let title = c_text(title);
         let mut surface = Surface::default();
-        // SAFETY: A NUL-terminated title and a place for the surface.
-        let id = unsafe {
-            call(
-                WIN_CREATE,
-                [
-                    title.as_ptr() as c_long,
-                    (width + 2).into(),
-                    (height + 1).into(),
-                    (&raw mut surface) as c_long,
-                    0,
-                    0,
-                ],
-            )
+        // The tabs go into the title bar, whose rows the surface then begins with; a system without that
+        // gets an ordinary window, and the tabs stay in the content.
+        let options = WinOptions {
+            size: size_of::<WinOptions>() as u32,
+            flags: WIN_F_TITLE_TABS,
+            title: title.as_ptr(),
+            x: i32::MIN,
+            y: i32::MIN,
+            w: width + 2,
+            h: height + BAR_ROWS + 1,
         };
+        // SAFETY: The options, whose title is NUL-terminated, and a place for the surface.
+        let mut id = unsafe { call(WIN_CREATE_EX, [(&raw const options) as c_long, (&raw mut surface) as c_long, 0, 0, 0, 0]) };
+        let title_tabs = id >= 0;
+        if !title_tabs {
+            // SAFETY: A NUL-terminated title and a place for the surface.
+            id = unsafe {
+                call(
+                    WIN_CREATE,
+                    [
+                        title.as_ptr() as c_long,
+                        (width + 2).into(),
+                        (height + 1).into(),
+                        (&raw mut surface) as c_long,
+                        0,
+                        0,
+                    ],
+                )
+            };
+        }
         if id < 0 {
             return Err(format!("cannot open a window (error {})", -id));
         }
@@ -190,9 +234,12 @@ impl SenosWindow {
         if events_fd < 0 {
             return Err(format!("cannot wait for the window (error {})", -events_fd));
         }
-        let window = Self {
+        let mut window = Self {
             id,
             surface,
+            title_tabs,
+            full_screen: false,
+            tabs_width: 0,
             edge: frame_edge(surface.w),
             events_fd: events_fd as i32,
             queue: VecDeque::new(),
@@ -200,15 +247,24 @@ impl SenosWindow {
             pointer: (0, 0),
             start: Instant::now(),
         };
-        let (min_w, min_h) = (MIN_SIZE.0 + 2, MIN_SIZE.1 + 1);
+        let bar = if title_tabs { BAR_ROWS } else { 0 };
+        let (min_w, min_h) = (MIN_SIZE.0 + 2, MIN_SIZE.1 + bar + 1);
         window.control(CTL_MIN_SIZE, [min_w.into(), min_h.into(), 0, 0]);
         window.control(CTL_RESIZABLE, [0; 4]);
+        window.full_screen = window.is_full_screen();
         Ok(window)
     }
 
-    fn control(&self, operation: c_long, [a, b, c, d]: [c_long; 4]) {
+    fn control(&self, operation: c_long, [a, b, c, d]: [c_long; 4]) -> c_long {
         // SAFETY: These operations take numbers only.
-        unsafe { call(WIN_CTL, [self.id, operation, a, b, c, d]) };
+        unsafe { call(WIN_CTL, [self.id, operation, a, b, c, d]) }
+    }
+
+    fn is_full_screen(&self) -> bool {
+        let mut rect = [0i32; 4];
+        // SAFETY: A place for `struct win_rect`.
+        let state = unsafe { call(WIN_CTL, [self.id, CTL_STATE, (&raw mut rect) as c_long, 0, 0, 0]) };
+        state > 0 && state & 2 != 0
     }
 
     /// Takes what the display server has queued, without waiting.
@@ -293,6 +349,7 @@ impl SenosWindow {
                 }
                 self.surface = surface;
                 self.edge = frame_edge(surface.w);
+                self.full_screen = self.is_full_screen();
                 let (width, height) = self.size();
                 Event::Resize { width, height }
             }
@@ -327,6 +384,21 @@ fn key_of(key: u32) -> Option<Key> {
 impl Window for SenosWindow {
     fn size(&self) -> (i32, i32) {
         (self.surface.w - 2 * self.edge, self.surface.h - self.edge)
+    }
+
+    fn title_bar(&self) -> i32 {
+        if self.title_tabs && !self.full_screen { BAR_ROWS } else { 0 }
+    }
+
+    fn frame_edge(&self) -> i32 {
+        self.edge
+    }
+
+    fn set_tabs_width(&mut self, width: i32) {
+        if self.title_tabs && width != self.tabs_width {
+            self.tabs_width = width;
+            self.control(CTL_TABS_WIDTH, [width.into(), 0, 0, 0]);
+        }
     }
 
     fn fd(&self) -> i32 {

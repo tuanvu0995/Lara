@@ -196,6 +196,28 @@ impl Layout {
         }
     }
 
+    /// The layout when the tabs are in the window's title bar, the top `bar` rows: there is no strip of tabs
+    /// here, and the toolbar begins below the bar.
+    pub fn under_title_bar(width: i32, height: i32, bar: i32, m: &Metrics) -> Self {
+        let mut layout = Self::new(width, height, 0, 0, 0, m);
+        let down = bar - layout.tab_strip.h;
+        layout.tab_strip.h = bar;
+        layout.new_tab = Rect::default();
+        for area in [
+            &mut layout.toolbar,
+            &mut layout.back,
+            &mut layout.forward,
+            &mut layout.reload,
+            &mut layout.address,
+            &mut layout.menu,
+            &mut layout.page,
+        ] {
+            area.y += down;
+        }
+        layout.page.h = (height - layout.page.y).max(0);
+        layout
+    }
+
     pub fn hit(&self, x: i32, y: i32) -> Target {
         if self.new_tab.contains(x, y) {
             return Target::NewTab;
@@ -264,6 +286,17 @@ mod tests {
         assert_eq!(l.address.x + l.address.w, 766);
         assert_eq!((l.menu.x, l.menu.y, l.menu.w), (770, 27, 22));
         assert_eq!(Layout::new(100, 20, 1, 0, 0, &M).page.h, 0);
+    }
+
+    #[test]
+    fn under_the_title_bar() {
+        let l = Layout::under_title_bar(800, 600, 26, &M);
+        assert!(l.tabs.is_empty());
+        assert_eq!(l.toolbar.y, 26);
+        assert_eq!(l.page.y, 26 + l.toolbar.h);
+        assert_eq!(l.page.y + l.page.h, 600);
+        assert_eq!(l.hit(100, 10), Target::Nothing);
+        assert_eq!(l.hit(l.back.x + 1, l.back.y + 1), Target::Back);
     }
 
     #[test]

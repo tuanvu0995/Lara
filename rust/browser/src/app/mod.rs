@@ -21,6 +21,7 @@ mod clipboard;
 mod downloads;
 mod menus;
 mod settings;
+mod title_bar;
 
 use browser_core::menu::Menu;
 use browser_core::search;
@@ -61,6 +62,8 @@ pub struct App<W: Window> {
     clicks: ClickCounter,
     clipboard_readers: Vec<Reader>,
     menu: Option<Menu>,
+    /// The tabs in the window's title bar, where it has them.
+    bar: title_bar::TitleBar,
     downloads: downloads::Downloads,
     settings: Settings,
     store: settings::Store,
@@ -78,6 +81,7 @@ pub struct App<W: Window> {
 impl<W: Window> App<W> {
     pub fn new(window: W, engine: Engine, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
         let (width, height) = window.size();
+        let bar = window.title_bar();
         let store = settings::Store::open();
         let settings = store.settings();
         let reopened = if urls.is_empty() && settings.reopen {
@@ -91,7 +95,10 @@ impl<W: Window> App<W> {
             engine,
             theme,
             tabs: Tabs::default(),
-            layout: Layout::new(width, height, 1, 0, 0, &METRICS),
+            layout: match bar {
+                0 => Layout::new(width, height, 1, 0, 0, &METRICS),
+                bar => Layout::under_title_bar(width, height, bar, &METRICS),
+            },
             canvas: Vec::new(),
             editing: None,
             invalid_address: false,
@@ -100,6 +107,7 @@ impl<W: Window> App<W> {
             clicks: ClickCounter::default(),
             clipboard_readers: Vec::new(),
             menu: None,
+            bar: title_bar::TitleBar::default(),
             downloads: downloads::Downloads::default(),
             settings,
             store,
@@ -173,6 +181,12 @@ impl<W: Window> App<W> {
     fn relayout(&mut self) {
         let (width, height) = self.window.size();
         let scroll = self.layout.scroll;
+        let bar = self.window.title_bar();
+        if bar > 0 {
+            self.layout = Layout::under_title_bar(width, height, bar, &METRICS);
+            self.dirty = true;
+            return;
+        }
         self.layout = Layout::new(
             width,
             height,
@@ -391,6 +405,13 @@ impl<W: Window> App<W> {
                     self.engine.set_focus(view, focused && self.editing.is_none())?;
                 }
             }
+            Event::PointerMove { x, y, .. } if self.list_open() => {
+                self.pointer = (x, y);
+                self.dirty = true;
+            }
+            Event::PointerMove { x, y, .. } if self.menu.is_none() && self.bar_pointer(x, y, None)? => {
+                self.pointer = (x, y);
+            }
             Event::PointerMove { x, y, modifiers } => {
                 self.pointer = (x, y);
                 if self.downloads.open {
@@ -410,7 +431,10 @@ impl<W: Window> App<W> {
                 time_ms,
             } => {
                 self.pointer = (x, y);
-                if pressed && self.menu.is_some() {
+                if pressed && self.list_open() {
+                    self.list_press(x, y)?;
+                } else if self.menu.is_none() && self.bar_pointer(x, y, Some((button, pressed)))? {
+                } else if pressed && self.menu.is_some() {
                     self.menu_press(x, y, button)?;
                 } else if pressed {
                     self.click_count = self.clicks.press(button, x, y, time_ms);
@@ -436,6 +460,11 @@ impl<W: Window> App<W> {
                 _ => {}
             },
             Event::Wheel { .. } => self.close_popups(),
+            Event::Key { key, pressed, .. } if self.list_open() => {
+                if pressed {
+                    self.list_key(key)?;
+                }
+            }
             Event::Key { key, pressed, .. } if self.menu.is_some() => {
                 if pressed {
                     self.menu_key(key)?;
@@ -748,6 +777,29 @@ impl<W: Window> App<W> {
         }
     }
 
+    /// What each tab shows of itself: the strip's labels.
+    fn labels(&self) -> Vec<title_bar::Label> {
+        self.tabs
+            .iter()
+            .map(|tab| {
+                let state = self.engine.view(tab.view);
+                let title = match state {
+                    _ if tab.settings => "Settings",
+                    _ if !tab.used => "New tab",
+                    Some(state) if state.failure.is_some() => address::show(&state.url, None).host,
+                    Some(state) if !state.title.is_empty() => &state.title,
+                    Some(state) => address::show(&state.url, None).host,
+                    None => "",
+                };
+                title_bar::Label {
+                    title: title.to_owned(),
+                    loading: !tab.settings && state.is_some_and(|state| state.is_loading),
+                    settings: tab.settings,
+                }
+            })
+            .collect()
+    }
+
     fn draw(&mut self) {
         let (width, height) = self.window.size();
         if width <= 0 || height <= 0 {
@@ -768,24 +820,13 @@ impl<W: Window> App<W> {
             }
         }
 
-        let tabs: Vec<TabLabel<'_>> = self
-            .tabs
+        let labels = self.labels();
+        let tabs: Vec<TabLabel<'_>> = labels
             .iter()
-            .map(|tab| {
-                let state = self.engine.view(tab.view);
-                let title = match state {
-                    _ if tab.settings => "Settings",
-                    _ if !tab.used => "New tab",
-                    Some(state) if state.failure.is_some() => address::show(&state.url, None).host,
-                    Some(state) if !state.title.is_empty() => &state.title,
-                    Some(state) => address::show(&state.url, None).host,
-                    None => "",
-                };
-                TabLabel {
-                    title,
-                    loading: !tab.settings && state.is_some_and(|state| state.is_loading),
-                    settings: tab.settings,
-                }
+            .map(|label| TabLabel {
+                title: &label.title,
+                loading: label.loading,
+                settings: label.settings,
             })
             .collect();
         let used = self.tabs.active().is_some_and(|tab| tab.used && !tab.settings);
@@ -816,9 +857,11 @@ impl<W: Window> App<W> {
             .and_then(|view| view.hovered_link.as_deref())
             // Not under an open menu or list: the pointer is no longer on the page.
             .filter(|_| cover == PageCover::None && self.menu.is_none() && !self.downloads.open);
-        let mut painter = Painter::new(&mut self.canvas, width, height);
+        let mut canvas = std::mem::take(&mut self.canvas);
+        let mut painter = Painter::new(&mut canvas, width, height);
         chrome.draw_bars(&mut painter);
         chrome.draw_over_page(&mut painter, cover, progress, link);
+        self.draw_title_bar(&mut painter, &labels);
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);
         }
@@ -831,6 +874,7 @@ impl<W: Window> App<W> {
                 self.pointer,
             );
         }
+        self.canvas = canvas;
         self.window.present(&self.canvas, width, height);
 
         // The page's title alone; a generic name only while there is none yet.

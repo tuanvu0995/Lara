@@ -11,7 +11,7 @@ use browser_core::menu;
 pub use tokens::{
     DS_BTN_PAD as BUTTON_PAD, DS_CARET_W as CARET_W, DS_CTRL_H as CONTROL_H, DS_FOCUS_RING as FOCUS_RING,
     DS_PINK as PINK, DS_RADIUS as RADIUS, DS_SP2 as SP2, DS_SP3 as SP3, DS_SP4 as SP4,
-    DS_STATUS_H as STATUS_H, DS_TAB_MARK as TAB_MARK, DS_TEAL as TEAL,
+    DS_MENU_PAD_Y as MENU_PAD_Y, DS_MENU_ROW_H as MENU_ROW_H, DS_STATUS_H as STATUS_H, DS_TAB_MARK as TAB_MARK, DS_TEAL as TEAL,
 };
 
 // browser_core lays out the menus with sizes of its own, so that it needs no theme.

@@ -21,6 +21,7 @@ impl<W: Window> App<W> {
     /// Closes the menu or the downloads list.
     pub(super) fn close_popups(&mut self) {
         self.dirty |= self.menu.take().is_some() | std::mem::take(&mut self.downloads.open);
+        self.close_list();
     }
 
     /// The menu under the toolbar's button, its right edge in line with the button's.

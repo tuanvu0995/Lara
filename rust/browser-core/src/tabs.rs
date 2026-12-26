@@ -68,6 +68,24 @@ impl<T> Tabs<T> {
         }
     }
 
+    /// Puts the tab at `from` to the place `to` (its index afterwards); the shown tab stays the shown one.
+    pub fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.items.len() || to >= self.items.len() {
+            return;
+        }
+        let tab = self.items.remove(from);
+        self.items.insert(to, tab);
+        self.active = if self.active == from {
+            to
+        } else if from < self.active && self.active <= to {
+            self.active - 1
+        } else if to <= self.active && self.active < from {
+            self.active + 1
+        } else {
+            self.active
+        };
+    }
+
     /// Removes a tab. When it was the shown one, its right neighbor is shown, or else the left one.
     pub fn close(&mut self, index: usize) -> Option<T> {
         if index >= self.items.len() {
@@ -89,6 +107,21 @@ mod tests {
         let mut tabs = Tabs::default();
         (0..count).for_each(|tab| tabs.open(tab));
         tabs
+    }
+
+    #[test]
+    fn a_moved_tab_keeps_which_one_is_shown() {
+        let mut t = tabs(4);
+        t.activate(1);
+        t.move_tab(1, 3);
+        assert_eq!((t.iter().copied().collect::<Vec<_>>(), t.active_index()), (vec![0, 2, 3, 1], 3));
+        t.move_tab(0, 2);
+        assert_eq!((t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()), (vec![2, 3, 0, 1], 1));
+        t.move_tab(3, 0);
+        assert_eq!((t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()), (vec![1, 2, 3, 0], 1));
+        t.activate(2);
+        t.move_tab(0, 3);
+        assert_eq!(*t.active().unwrap(), 3);
     }
 
     #[test]

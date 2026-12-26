@@ -24,4 +24,16 @@ pub trait Window {
     fn request_clipboard(&mut self);
     /// The text that arrived; empty when the clipboard holds none.
     fn take_clipboard(&mut self) -> String;
+    /// The rows of the title bar at the top of the area, where the browser draws its tabs; 0 when they are
+    /// not there (another window system, an older one, full screen).
+    fn title_bar(&self) -> i32 {
+        0
+    }
+    /// The columns of the window's frame left of the area: the title bar's coordinates are the window's, and
+    /// begin that much further left. 0 also while the window is maximized.
+    fn frame_edge(&self) -> i32 {
+        0
+    }
+    /// How wide the tabs in the title bar are, from the window's column `titletabs::STRIP_X`.
+    fn set_tabs_width(&mut self, _width: i32) {}
 }
