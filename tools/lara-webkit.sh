@@ -68,6 +68,9 @@ find /work/out -name '*.so*' -type f -exec strip --strip-unneeded {} +
 find "/work/out$libexec" -type f -exec strip --strip-unneeded {} +
 # what only a build against it needs
 rm -rf "/work/out$prefix/include" "/work/out$prefix/lib/pkgconfig" "/work/out$prefix/lib/cmake"
+# WebKit's copyright notices, as Debian ships them (the libraries beside it keep theirs: tools/lara-engine.py)
+mkdir -p "/work/out$prefix/share/doc/wpewebkit"
+cp /tmp/src/debian/copyright "/work/out$prefix/share/doc/wpewebkit/copyright"
 
 # lara-web, against the engine just built (installed into the container too, for pkg-config)
 ninja -C /build/build install > /dev/null

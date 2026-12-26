@@ -254,6 +254,9 @@ as the app that starts them.
 * `tools/lara-engine.py library <tree> <out>` lays out the tree as the package: libraries in `lib/` (with the loader),
   helpers in `libexec/`, data in `share/` and `etc/`. Every program names `/data/apps/webkit/lib/<loader>`; paths
   MeoOS packages do not take are left out (one certificate file with a non-ASCII name).
+* Copyright notices: of Debian's documentation only each bundled package's `copyright` is kept, in
+  `share/doc/<package>/copyright` (about 250 files, 4.7 MB), and WebKit's own (Debian's `debian/copyright`) in
+  `share/doc/wpewebkit/copyright`, so the package carries every notice its libraries ask for.
 * `tools/lara-packages.sh <c3pkg.py> <key> <arch> <library tree> <app.elf> <lara-web> <out>` makes `webkit.c3pkg` and
   `lara.c3pkg`. A package's `app.elf` must be a plain executable (ET_EXEC) linked at or above the address programs
   load from, so `tools/browser-senos.sh` now links the window that way (`PIE=1`: the old static-PIE).

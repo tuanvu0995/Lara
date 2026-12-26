@@ -177,6 +177,9 @@ LEFT_OUT = re.compile(r'^(usr/share/(doc|man|locale|lintian|bash-completion|info
                       # video decoding through VA-API: copies of the whole GL driver, and SenOS has no VA-API
                       r'usr/lib/[^/]+-linux-gnu/dri/.*_drv_video\.so$')
 
+# Of a package's folder of documentation, only its `copyright` is kept.
+DOC_FOLDER = re.compile(r'^usr/share/doc/[^/]+$')
+COPYRIGHT = re.compile(r'^usr/share/doc/[^/]+/copyright$')
 
 def tree(engine_directory, tools_directory, out):
     root = os.path.realpath(os.path.join(engine_directory, 'root'))
@@ -197,7 +200,21 @@ def tree(engine_directory, tools_directory, out):
         for name in names + [d for d in folders if os.path.islink(os.path.join(folder, d))]:
             path = os.path.join(folder, name)
             relative = os.path.relpath(path, root)
-            if relative in ('lib', 'lib64', 'bin', 'sbin') or LEFT_OUT.match(relative):
+            if relative in ('lib', 'lib64', 'bin', 'sbin'):
+                continue
+            # Of the documentation, each package's copyright notices alone: they go wherever its files go. A
+            # package's folder there is sometimes a link to another package's.
+            if DOC_FOLDER.match(relative):
+                notice = inside(os.path.join(inside(path) or path, 'copyright'))
+                if os.path.islink(path) and notice and os.path.isfile(notice):
+                    files[os.path.join(relative, 'copyright')] = notice
+                continue
+            if COPYRIGHT.match(relative):
+                source = inside(path)
+                if source and os.path.isfile(source):
+                    files[relative] = source
+                continue
+            if LEFT_OUT.match(relative):
                 continue
             source = inside(path)
             if not source or not os.path.exists(source):
