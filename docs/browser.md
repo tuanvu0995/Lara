@@ -59,6 +59,7 @@ neither side waits for the other.
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
 | `FRAME_DONE` | the last picture is on screen: the next may be written |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
+| `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
 
 | `lara-web` sends | Meaning |
@@ -73,6 +74,7 @@ neither side waits for the other.
 | `COPIED` | the page put text on the clipboard |
 | `DOWNLOAD` | a download's state |
 | `ICON` | the page's icon, 12x12 pixels for its tab, or none |
+| `WHERE` | a download waits: may it go to the Downloads folder (lara asks the user's permission) |
 
 Rules:
 
@@ -466,7 +468,10 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red, and how far it
 got ("12.0M of 36.2M" when the size is known). Its button
 stops a running download or tries a failed one again. Files are saved without a question into
-`$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates.
+`$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates. On SenOS the first download asks for the Downloads
+folder permission (`downloads`, declared in the manifest); lara-web waits for lara's answer (`WHERE`, `FOLDER`),
+and a refusal fails the download with "No permission for the Downloads folder". A response a page cannot show, or
+one sent as `Content-Disposition: attachment`, becomes a download.
 
 The engine does the fetching and writes the file. With the Ladybird prototype these were checked in the
 running program, and they are the rules `lara-web` must keep: a name from the server cannot leave the folder, an existing file is never replaced

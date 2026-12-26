@@ -33,6 +33,7 @@ pub enum Command {
     Retry,
     /// value[0]: 1 dark, 0 light, for `prefers-color-scheme`.
     Theme,
+    Folder,
 }
 
 /// Numbers of what the engine sends.
@@ -54,6 +55,8 @@ pub mod report {
     pub const DOWNLOAD: u32 = 115;
     /// value[0] = side; the text: side x side pixels `0xAARRGGBB`, or none.
     pub const ICON: u32 = 116;
+    /// value[0] = download id: may it go to the Downloads folder (`Command::Folder` answers).
+    pub const WHERE: u32 = 117;
 }
 
 /// The side of a page's icon (`report::ICON`).

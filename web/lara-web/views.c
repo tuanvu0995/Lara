@@ -13,6 +13,8 @@ struct download {
     WebKitDownload *webkit; /* NULL once over */
     char *uri, *name;
     gboolean failed;
+    gboolean refused;       /* the Downloads folder was not allowed */
+    char *suggested;        /* the server's name, while lara is asked about the folder */
     gint64 sent;            /* when progress was last told */
 };
 
@@ -208,6 +210,24 @@ static gboolean on_authenticate(WebKitWebView *web, WebKitAuthenticationRequest 
 
 static struct view *view_new(uint32_t id, WebKitWebView *related);
 
+/* A response that a page cannot show (a zip, a program, a file sent as "attachment") becomes a download. */
+static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
+                          struct view *view)
+{
+    (void)web, (void)view;
+    if (type != WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
+    WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+    if (!webkit_response_policy_decision_is_main_frame_main_resource(response)) return FALSE;
+    const char *disposition =
+        soup_message_headers_get_one(webkit_uri_response_get_http_headers(
+                                         webkit_response_policy_decision_get_response(response)),
+                                     "Content-Disposition");
+    gboolean attachment = disposition && !g_ascii_strncasecmp(disposition, "attachment", 10);
+    if (!attachment && webkit_response_policy_decision_is_mime_type_supported(response)) return FALSE;
+    webkit_policy_decision_download(decision);
+    return TRUE;
+}
+
 static WebKitWebView *on_create(WebKitWebView *web, WebKitNavigationAction *action, struct view *opener)
 {
     (void)action;
@@ -252,6 +272,7 @@ static struct view *view_new(uint32_t id, WebKitWebView *related)
     g_signal_connect(view->web, "run-file-chooser", G_CALLBACK(on_file_chooser), view);
     g_signal_connect(view->web, "authenticate", G_CALLBACK(on_authenticate), view);
     g_signal_connect(view->web, "create", G_CALLBACK(on_create), view);
+    g_signal_connect(view->web, "decide-policy", G_CALLBACK(on_policy), view);
     g_signal_connect(view->web, "close", G_CALLBACK(on_close), view);
     g_hash_table_insert(views, GUINT_TO_POINTER(id), view);
     return view;
@@ -321,7 +342,9 @@ static void send_download(struct download *d, int status, const char *error)
         if (response) total = webkit_uri_response_get_content_length(response);
     }
     g_autofree char *text = g_strdup_printf("%s\n%s", d->name ? d->name : "", error ? error : "");
-    lara_send(LARA_DOWNLOAD, 0, d->id, status, (int)MIN(received / 1024, G_MAXINT), (int)MIN(total / 1024, G_MAXINT),
+    /* KiB rounded up: a small file that came is not "0B" */
+    lara_send(LARA_DOWNLOAD, 0, d->id, status, (int)MIN((received + 1023) / 1024, G_MAXINT),
+              (int)MIN((total + 1023) / 1024, G_MAXINT),
               text, -1);
 }
 
@@ -343,21 +366,46 @@ static char *free_path(const char *folder, const char *suggested)
     return NULL;
 }
 
-static gboolean on_destination(WebKitDownload *webkit, const char *suggested, struct download *d)
+static void set_destination(struct download *d, const char *folder)
 {
-    const char *set = g_getenv("XDG_DOWNLOAD_DIR");
-    g_autofree char *folder = set && *set ? g_strdup(set) : g_build_filename(g_get_home_dir(), "Downloads", NULL);
     g_mkdir_with_parents(folder, 0700);
-    g_autofree char *path = free_path(folder, suggested);
+    g_autofree char *path = free_path(folder, d->suggested);
+    g_clear_pointer(&d->suggested, g_free);
     if (!path) {
-        webkit_download_cancel(webkit);
-        return TRUE;
+        webkit_download_cancel(d->webkit);
+        return;
     }
     g_free(d->name);
     d->name = g_path_get_basename(path);
-    webkit_download_set_destination(webkit, path);
+    webkit_download_set_destination(d->webkit, path);
     send_download(d, LARA_DOWNLOAD_RUNNING, NULL);
+}
+
+/* The Downloads folder needs the user's permission, which only lara can ask for: the destination is set when it
+ * answers (LARA_FOLDER); WebKit waits, as the handler returns TRUE without one. */
+static gboolean on_destination(WebKitDownload *webkit, const char *suggested, struct download *d)
+{
+    (void)webkit;
+    g_free(d->suggested);
+    d->suggested = g_strdup(suggested);
+    const char *set = g_getenv("XDG_DOWNLOAD_DIR");
+    if (set && *set) set_destination(d, set);
+    else lara_send(LARA_WHERE, 0, d->id, 0, 0, 0, NULL, -1);
     return TRUE;
+}
+
+static void folder_answered(struct download *d, gboolean allowed)
+{
+    if (!d || !d->webkit || !d->suggested) return;
+    if (allowed) {
+        g_autofree char *folder = g_build_filename(g_get_home_dir(), "Downloads", NULL);
+        set_destination(d, folder);
+        return;
+    }
+    if (!d->name) d->name = g_path_get_basename(d->suggested && *d->suggested ? d->suggested : "download");
+    g_clear_pointer(&d->suggested, g_free);
+    d->refused = TRUE;
+    webkit_download_cancel(d->webkit);
 }
 
 static void on_received(WebKitDownload *webkit, guint64 length, struct download *d)
@@ -374,6 +422,10 @@ static void on_download_failed(WebKitDownload *webkit, GError *error, struct dow
 {
     (void)webkit;
     d->failed = TRUE;
+    if (d->refused) {
+        send_download(d, LARA_DOWNLOAD_FAILED, "No permission for the Downloads folder");
+        return;
+    }
     gboolean stopped = g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
     send_download(d, stopped ? LARA_DOWNLOAD_STOPPED : LARA_DOWNLOAD_FAILED, stopped ? NULL : error->message);
 }
@@ -388,7 +440,7 @@ static void on_download_over(WebKitDownload *webkit, struct download *d)
 static void download_follow(struct download *d, WebKitDownload *webkit)
 {
     d->webkit = g_object_ref(webkit);
-    d->failed = FALSE;
+    d->failed = d->refused = FALSE;
     g_signal_connect(webkit, "decide-destination", G_CALLBACK(on_destination), d);
     g_signal_connect(webkit, "received-data", G_CALLBACK(on_received), d);
     g_signal_connect(webkit, "failed", G_CALLBACK(on_download_failed), d);
@@ -435,6 +487,10 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     if (h->type == LARA_THEME) {
         wpe_settings_set_boolean(wpe_display_get_settings(display), WPE_SETTING_DARK_MODE, v[0] != 0,
                                  WPE_SETTINGS_SOURCE_APPLICATION, NULL);
+        return;
+    }
+    if (h->type == LARA_FOLDER) {
+        folder_answered(g_hash_table_lookup(downloads, GINT_TO_POINTER(v[0])), v[1] != 0);
         return;
     }
     if (h->type == LARA_CANCEL || h->type == LARA_RETRY) {

@@ -739,6 +739,10 @@ impl<W: Window> App<W> {
                 self.dirty = true;
             }
             EngineEvent::Download(job) => self.download_changed(*job),
+            EngineEvent::AskFolder(download) => {
+                let allowed = self.window.may_use_downloads();
+                self.engine.answer_folder(download, allowed)?;
+            }
             EngineEvent::Menu(view, clicked) => self.page_menu(view, *clicked),
             EngineEvent::SetClipboard(text) => self.window.set_clipboard(&text),
             EngineEvent::Opened(view) => {

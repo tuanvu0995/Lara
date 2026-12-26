@@ -65,6 +65,8 @@ pub enum EngineEvent {
     Menu(u64, Box<Clicked>),
     /// The page copied or cut this text.
     SetClipboard(String),
+    /// A download waits to know whether it may go to the Downloads folder (`Engine::answer_folder`).
+    AskFolder(u64),
 }
 
 /// A running engine.
@@ -286,6 +288,10 @@ impl Engine {
     }
 
     /// Tells pages the look (`prefers-color-scheme`).
+    pub fn answer_folder(&mut self, download: u64, allowed: bool) -> Result<(), Error> {
+        self.send(Command::Folder, 0, [download as i32, i32::from(allowed), 0, 0], "")
+    }
+
     pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
         self.send(Command::Theme, 0, [i32::from(dark), 0, 0, 0], "")
     }
@@ -314,6 +320,7 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
         }
         report::CLOSED => events.push(EngineEvent::Closed(id)),
         report::COPIED => events.push(EngineEvent::SetClipboard(text)),
+        report::WHERE => events.push(EngineEvent::AskFolder(first as u64)),
         report::DOWNLOAD => {
             let (name, error) = text.split_once('\n').unwrap_or((&text, ""));
             let status = match second {

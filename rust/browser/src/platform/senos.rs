@@ -23,6 +23,7 @@ const WIN_CTL: c_long = 0x1019;
 const SETTING_GET_INT: c_long = 0x1020;
 const SBX_REQUEST: c_long = 0x1051;
 const SBX_NETWORK: c_long = 2;
+const SBX_FILES_DOWNLOADS: c_long = 12;
 const SBX_ALLOW: c_long = 1;
 
 // Operations of WIN_CTL.
@@ -401,6 +402,11 @@ impl Window for SenosWindow {
 
     fn frame_edge(&self) -> i32 {
         self.edge
+    }
+
+    fn may_use_downloads(&mut self) -> bool {
+        // SAFETY: The call takes a permission number and nothing else.
+        unsafe { call(SBX_REQUEST, [SBX_FILES_DOWNLOADS, 0, 0, 0, 0, 0]) == SBX_ALLOW }
     }
 
     fn set_tabs_width(&mut self, width: i32) {

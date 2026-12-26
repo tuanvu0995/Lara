@@ -36,6 +36,10 @@ pub trait Window {
     }
     /// How wide the tabs in the title bar are, from the window's column `titletabs::STRIP_X`.
     fn set_tabs_width(&mut self, _width: i32) {}
+    /// May downloads go to the user's Downloads folder? The system may ask the user, once.
+    fn may_use_downloads(&mut self) -> bool {
+        true
+    }
     /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
     fn set_menus(&mut self, _spec: &str) {}
 }
