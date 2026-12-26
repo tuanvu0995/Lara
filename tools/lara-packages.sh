@@ -25,10 +25,12 @@ CONF
 python3 "$c3pkg" build --key "$key" --conf "$work/webkit.conf" --files "$tree" --arch "$arch" -o "$out/webkit.c3pkg"
 mkdir -p "$work/lara/libexec"
 cp "$web" "$work/lara/libexec/lara-web"
+cp "$(dirname "$0")/../rust/browser/lara.txt" "$work/icon.txt"
 cat > "$work/lara.conf" <<CONF
 id = lara
 name = Lara
 version = 0.1.0
+icon = icon.txt
 depends = webkit:$abi >= $version
 jit = webkit:libexec/wpewebprocess
 CONF
