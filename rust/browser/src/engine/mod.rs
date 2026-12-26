@@ -37,6 +37,8 @@ pub struct View {
     pub failure: Option<Failure>,
     pub crashed: bool,
     pub frame: Option<Surface>,
+    /// The page's own icon, `wire::ICON_SIDE` squared pixels `0xAARRGGBB`.
+    pub icon: Option<Vec<u32>>,
 }
 
 /// What was right-clicked in a page.
@@ -288,6 +290,14 @@ impl Engine {
     }
 }
 
+/// The pixels of `report::ICON`, if they are whole.
+fn icon_of(side: i32, bytes: &[u8]) -> Option<Vec<u32>> {
+    let count = wire::ICON_SIDE * wire::ICON_SIDE;
+    (side as usize == wire::ICON_SIDE && bytes.len() == count * 4).then(|| {
+        bytes.as_chunks::<4>().0.iter().map(|p| u32::from_ne_bytes(*p)).collect()
+    })
+}
+
 /// The messages that only change what is known.
 fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events: &mut Vec<EngineEvent>) {
     let text = text_of(message.text);
@@ -337,6 +347,7 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
             };
             match kind {
                 report::TITLE => view.title = text,
+                report::ICON => view.icon = icon_of(first, message.text),
                 report::URL => {
                     view.url = text;
                     view.hovered_link = None;

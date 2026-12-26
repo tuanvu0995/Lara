@@ -71,6 +71,7 @@ neither side waits for the other.
 | `MENU` | a right click: what is under it (link, picture, selection, text field) with the addresses |
 | `COPIED` | the page put text on the clipboard |
 | `DOWNLOAD` | a download's state |
+| `ICON` | the page's icon, 12x12 pixels for its tab, or none |
 
 Rules:
 
@@ -554,7 +555,7 @@ page refused the automated browser; the cause is not known.
   hand-written `pkg.info`: no package of Lara exists yet.
 - The system's dark or light setting does not reach pages.
 - Sound and video on SenOS (nothing tried).
-- Search suggestions, history list, bookmarks, find in page, zoom, private tabs, favicons, clearing history and
+- Search suggestions, history list, bookmarks, find in page, zoom, private tabs, clearing history and
   cookies.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.

@@ -49,6 +49,65 @@ static void on_uri(WebKitWebView *web, GParamSpec *spec, struct view *view)
     send_history(view);
 }
 
+/* ---- page icons ---- */
+
+/* The pixel of a WebKit image (Skia's N32: 0xAARRGGBB premultiplied on little-endian machines). */
+static uint32_t image_pixel(const uint8_t *data, unsigned stride, int x, int y)
+{
+    uint32_t p;
+    memcpy(&p, data + (size_t)y * stride + (size_t)x * 4, 4);
+    return p;
+}
+
+/* side x side pixels of the image, each the mean of 4 x 4 samples, alpha no longer multiplied in. */
+static void icon_shrink(WebKitImage *image, uint32_t *out, int side)
+{
+    int w = webkit_image_get_width(image), h = webkit_image_get_height(image);
+    unsigned stride = webkit_image_get_stride(image);
+    gsize size;
+    const uint8_t *data = g_bytes_get_data(webkit_image_as_bytes(image), &size);
+    if (w <= 0 || h <= 0 || size < (gsize)(h - 1) * stride + (gsize)w * 4) return;
+    for (int y = 0; y < side; y++)
+        for (int x = 0; x < side; x++) {
+            unsigned sum[4] = { 0 };
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    int sx = (x * 4 + i) * w / (side * 4), sy = (y * 4 + j) * h / (side * 4);
+                    uint32_t p = image_pixel(data, stride, sx, sy);
+                    for (int c = 0; c < 4; c++) sum[c] += p >> (c * 8) & 0xFF;
+                }
+            unsigned a = sum[3] / 16, rgb = 0;
+            for (int c = 0; c < 3; c++) {
+                unsigned v = a ? sum[c] / 16 * 255 / a : 0;
+                rgb |= (v > 255 ? 255 : v) << (c * 8);
+            }
+            out[y * side + x] = a << 24 | rgb;
+        }
+}
+
+/* The page's icons changed (WebKit fills them in once a page's icons have loaded or are known): the smallest at
+ * least as big as the tab's picture goes to lara, else the biggest. */
+static void on_page_icons(WebKitWebView *web, GParamSpec *spec, struct view *view)
+{
+    (void)spec;
+    WebKitImageList *list = webkit_web_view_get_page_icons(web);
+    WebKitImage *best = NULL;
+    for (gsize i = 0; list && i < webkit_image_list_get_length(list); i++) {
+        WebKitImage *image = webkit_image_list_get(list, i);
+        int side = MIN(webkit_image_get_width(image), webkit_image_get_height(image));
+        int was = best ? MIN(webkit_image_get_width(best), webkit_image_get_height(best)) : 0;
+        if (side > 0 && (!best || (side >= LARA_ICON_SIDE ? was < LARA_ICON_SIDE || side < was : side > was)))
+            best = image;
+    }
+    if (!best) {
+        lara_send(LARA_ICON, view->id, 0, 0, 0, 0, NULL, -1);
+        return;
+    }
+    uint32_t pixels[LARA_ICON_SIDE * LARA_ICON_SIDE] = { 0 };
+    icon_shrink(best, pixels, LARA_ICON_SIDE);
+    lara_send_bytes(LARA_ICON, view->id, LARA_ICON_SIDE, 0, 0, 0, pixels, sizeof pixels, -1);
+}
+
 static void on_load_changed(WebKitWebView *web, WebKitLoadEvent event, struct view *view)
 {
     (void)web;
@@ -180,6 +239,7 @@ static struct view *view_new(uint32_t id, WebKitWebView *related)
                         : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session,
                                        "settings", settings, NULL);
     g_signal_connect(view->web, "notify::title", G_CALLBACK(on_title), view);
+    g_signal_connect(view->web, "notify::page-icons", G_CALLBACK(on_page_icons), view);
     g_signal_connect(view->web, "notify::uri", G_CALLBACK(on_uri), view);
     g_signal_connect(view->web, "load-changed", G_CALLBACK(on_load_changed), view);
     g_signal_connect(view->web, "load-failed", G_CALLBACK(on_load_failed), view);
@@ -448,6 +508,8 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies,
                                                  WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
     g_signal_connect(session, "download-started", G_CALLBACK(on_download_started), NULL);
+    /* the web views' page icons need the database */
+    webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
     settings = webkit_settings_new();
     set_user_agent(settings);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);

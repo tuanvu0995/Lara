@@ -8,6 +8,9 @@
 
 /* main.c: a message to lara. Text longer than LARA_TEXT_MAX is cut; fd < 0 sends no descriptor. */
 void lara_send(uint32_t type, uint32_t view, int a, int b, int c, int d, const char *text, int fd);
+/* The same with bytes in place of the text. */
+void lara_send_bytes(uint32_t type, uint32_t view, int a, int b, int c, int d, const void *bytes, size_t length,
+                     int fd);
 
 /* platform.c */
 WPEDisplay *lara_display_new(void);

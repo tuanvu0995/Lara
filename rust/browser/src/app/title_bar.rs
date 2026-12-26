@@ -36,10 +36,16 @@ pub(super) struct Label {
     pub title: String,
     pub loading: bool,
     pub settings: bool,
+    /// The page's own icon (`wire::ICON_SIDE` squared pixels).
+    pub icon: Option<Vec<u32>>,
 }
 
-fn picture(label: &Label) -> Picture<'static> {
-    Picture::Icon(if label.settings { "quick" } else { "globe" })
+fn picture(label: &Label) -> Picture<'_> {
+    match &label.icon {
+        _ if label.settings => Picture::Icon("quick"),
+        Some(pixels) => Picture::Pixels(pixels),
+        None => Picture::Icon("globe"),
+    }
 }
 
 fn tabs(labels: &[Label]) -> Vec<Tab<'_>> {
@@ -94,12 +100,10 @@ impl Paint for OnCanvas<'_, '_> {
         self.painter.icon_at(10, name, x - self.edge, y, color);
     }
     fn pixels(&mut self, x: i32, y: i32, side: i32, pixels: &[u32]) {
-        // Lara gives the strip icons only; a picture's half transparent pixels are left out.
+        // A page's icon: each pixel blended over what is below it.
         for (i, &p) in pixels.iter().take((side * side) as usize).enumerate() {
-            if p >> 24 >= 0x80 {
-                let (px, py) = (x + i as i32 % side, y + i as i32 / side);
-                self.painter.fill(Rect { x: px - self.edge, y: py, w: 1, h: 1 }, p | 0xFF00_0000);
-            }
+            let (px, py) = (x + i as i32 % side, y + i as i32 / side);
+            self.painter.fill(Rect { x: px - self.edge, y: py, w: 1, h: 1 }, p);
         }
     }
 }

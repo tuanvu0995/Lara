@@ -808,6 +808,9 @@ impl<W: Window> App<W> {
                     title: title.to_owned(),
                     loading: !tab.settings && state.is_some_and(|state| state.is_loading),
                     settings: tab.settings,
+                    icon: state
+                        .filter(|state| tab.used && !tab.settings && state.failure.is_none())
+                        .and_then(|state| state.icon.clone()),
                 }
             })
             .collect()

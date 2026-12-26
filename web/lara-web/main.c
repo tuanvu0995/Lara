@@ -12,10 +12,15 @@ static GMainLoop *loop;
 
 void lara_send(uint32_t type, uint32_t view, int a, int b, int c, int d, const char *text, int fd)
 {
+    lara_send_bytes(type, view, a, b, c, d, text, text ? strlen(text) : 0, fd);
+}
+
+void lara_send_bytes(uint32_t type, uint32_t view, int a, int b, int c, int d, const void *bytes, size_t length,
+                     int fd)
+{
     struct lara_header header = { type, view, { a, b, c, d } };
-    size_t length = text ? strlen(text) : 0;
     if (length > LARA_TEXT_MAX) length = LARA_TEXT_MAX;
-    struct iovec parts[2] = { { &header, sizeof header }, { (void *)text, length } };
+    struct iovec parts[2] = { { &header, sizeof header }, { (void *)bytes, length } };
     union {
         struct cmsghdr header;
         char bytes[CMSG_SPACE(sizeof(int))];

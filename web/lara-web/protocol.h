@@ -63,7 +63,11 @@ enum {
     LARA_MENU,        /* LARA_UNDER_* bits; text: link address, newline, picture address */
     LARA_COPIED,      /* text */
     LARA_DOWNLOAD,    /* id, LARA_DOWNLOAD_*, received KiB, total KiB (0 unknown); text: file name, newline, error */
+    LARA_ICON,        /* side; text: the page's icon, side x side pixels 0xAARRGGBB (not premultiplied, native
+                       * byte order, rows top first), or empty for none; sent when the page's icons change */
 };
+
+#define LARA_ICON_SIDE 12
 
 enum { LARA_UNDER_LINK = 1, LARA_UNDER_PICTURE = 2, LARA_UNDER_SELECTION = 4, LARA_UNDER_FIELD = 8 };
 enum { LARA_DOWNLOAD_RUNNING, LARA_DOWNLOAD_DONE, LARA_DOWNLOAD_STOPPED, LARA_DOWNLOAD_FAILED };

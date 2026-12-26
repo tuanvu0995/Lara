@@ -50,7 +50,12 @@ pub mod report {
     pub const MENU: u32 = 113;
     pub const COPIED: u32 = 114;
     pub const DOWNLOAD: u32 = 115;
+    /// value[0] = side; the text: side x side pixels `0xAARRGGBB`, or none.
+    pub const ICON: u32 = 116;
 }
+
+/// The side of a page's icon (`report::ICON`).
+pub const ICON_SIDE: usize = 12;
 
 pub const UNDER_LINK: i32 = 1;
 pub const UNDER_PICTURE: i32 = 2;
