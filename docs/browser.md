@@ -224,7 +224,7 @@ own (hours of build time). Lara now builds its own (below).
 in a Debian forky container of the target architecture, and `lara-web` against it. No cross compiler: ARM64 builds
 in an ARM64 container (Apple's `container` on an M-series Mac), x86-64 in a Docker container on an x86-64 Linux.
 
-* **The processes' folder and names are set at build time**: `LIBEXEC_INSTALL_DIR=/data/apps/lara/libexec`, and
+* **The processes' folder and names are set at build time**: prefix `/data/apps/webkit`, `LIBEXEC_INSTALL_DIR=$prefix/libexec`, and
   `wpewebprocess`, `wpenetworkprocess`, `wpegpuprocess` in lower case (MeoOS takes no capital in a helper's name).
   No patch of the built library.
 * **Left out**: speech (and flite), WebXR, gamepads, DRM-protected media, WebDriver, spelling, ATK, the Wayland and
@@ -244,6 +244,30 @@ in an ARM64 container (Apple's `container` on an M-series Mac), x86-64 in a Dock
 | missing libraries (`check`) | none | none |
 | local test page (step 6), `GALLIUM_DRIVER=softpipe`, JIT off | passes (QEMU HVF) | passes (QEMU KVM, kernel of branch `sandbox-system-files`) |
 | `https://en.wikipedia.org/wiki/Cat` (step 6) | loads, 9 frames | loads, 5 frames |
+
+### The library package `webkit`
+
+The engine is a MeoOS library package of its own, `webkit` (id `webkit`, ABI 1, version 2.54.4), installed in
+`/data/apps/webkit`; `lara` depends on it (`webkit:1 >= 2.54.4`) and `pkg install lara` fetches it. Its helpers run
+as the app that starts them.
+
+* `tools/lara-engine.py library <tree> <out>` lays out the tree as the package: libraries in `lib/` (with the loader),
+  helpers in `libexec/`, data in `share/` and `etc/`. Every program names `/data/apps/webkit/lib/<loader>`; paths
+  MeoOS packages do not take are left out (one certificate file with a non-ASCII name).
+* `tools/lara-packages.sh <c3pkg.py> <key> <arch> <library tree> <app.elf> <lara-web> <out>` makes `webkit.c3pkg` and
+  `lara.c3pkg`. A package's `app.elf` must be a plain executable (ET_EXEC) linked at or above the address programs
+  load from, so `tools/browser-senos.sh` now links the window that way (`PIE=1`: the old static-PIE).
+* `lara-web` (`use_library_package`) points the libraries at the package's files: GIO modules, schemas, fontconfig,
+  xkb, GStreamer plugins (plus `/data/codecs/ffmpeg63/lib` for the downloaded codecs, its registry in the app's
+  cache), EGL/GBM/DRI; settings in memory (dconf would write outside the app's folder); `ORC_CODE=backup` (no
+  writable and executable memory); media buffered in `<cache>/media` (WebKit's `/var/tmp` is not the app's).
+* The window gives `LD_LIBRARY_PATH=/data/apps/webkit/lib:…/pulseaudio:…/libproxy:/data/codecs/ffmpeg63/lib`.
+
+**Measured** (2026-12-26, headless step 6, MeoOS `517f162a`, both architectures): `webkit.c3pkg` 575 MB (ARM64)
+and 592 MB (x86-64), 1170 files; installs with `lara`; HTTPS with the system's PEM roots; cookies, local storage and
+IndexedDB kept across a restart. x86-64 with the downloaded codecs: an MP4 of H.264 and AAC plays (53 frames in 2 s,
+none dropped; AAC decoded by Web Audio); without them the video fails with error 4. A `file://` page loads but does
+not draw (**open**).
 
 Turning features off barely shrinks the library. Next: Mesa without LLVM for both architectures (about 160 MiB
 less), then perhaps `-Os` and `--gc-sections` (**untried**).
@@ -358,8 +382,8 @@ https pages (Wikipedia; the YouTube home page through the steps). The engine is 
 
 - opens its window first and asks for the network permission from it (`C3_sbx_request`), then starts `lara-web`:
   WebKit's network process is a helper, and a helper never asks the user;
-- gives `lara-web` `LD_LIBRARY_PATH=<app>/lib`. [Our WebKit](#our-webkit) starts its processes from the app's
-  `libexec/` under lower-case names; Debian's starts them from `/usr/lib`, which no app may run, and the engine ends
+- gives `lara-web` the library path of the `webkit` package ([above](#the-library-package-webkit)). [Our
+  WebKit](#our-webkit) starts its processes from that package's `libexec/` under lower-case names; Debian's starts them from `/usr/lib`, which no app may run, and the engine ends
   with "unable to spawn a new child process";
 - gives it `GALLIUM_DRIVER=softpipe` (otherwise the web process ends with "Could not create EGL display") and
   `GIGACAGE_ENABLED=0`, as the steps do.

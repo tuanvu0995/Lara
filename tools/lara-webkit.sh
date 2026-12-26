@@ -6,16 +6,19 @@
 #   docker run --rm --cpus 32 -v <work>:/work -v <Lara>:/lara:ro debian:forky-slim sh /lara/tools/lara-webkit.sh 32
 #   container run --rm -c 7 -m 20G -v <work>:/work -v <Lara>:/lara debian:forky-slim sh /lara/tools/lara-webkit.sh 6
 #
-# Result: /work/out, the engine at its paths on MeoOS (lib/<triplet>, share; processes in /data/apps/lara/libexec
-# under lower-case names), and /work/lara-web/lara-web. Logs in /work/*.log. Argument: parallel jobs (default 4).
+# Result: /work/out/data/apps/webkit, the engine as MeoOS's library package `webkit` lays it out (lib/, libexec/
+# with the processes under lower-case names, share/), and /work/lara-web/lara-web. tools/lara-engine.py adds the
+# libraries it needs. Logs in /work/*.log. Argument: parallel jobs (default 4).
 set -eu
 jobs=${1:-4}
 version=2.54.4
 orig_sum=1c26f099933666c14a87424907a67b0cb08263e8ea7c7065af644817c05051f7
 debian_sum=d4387de103e9ff87273b8c277e9ef4b08ccc1fa55d0b95b2a522f272ec8174b3
 pool=https://deb.debian.org/debian/pool/main/w/wpewebkit
-# MeoOS starts a helper only from the app's own libexec/ and takes no capital in its name (docs/browser.md)
-libexec=/data/apps/lara/libexec
+# The library package `webkit` is installed in /data/apps/webkit; an app that depends on it starts its helpers
+# from there (MeoOS docs/packages.md, "Dependencies: shared libraries")
+prefix=/data/apps/webkit
+libexec=$prefix/libexec
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
@@ -45,12 +48,11 @@ for name in WebProcess NetworkProcess GPUProcess; do
     grep -q "findWebKitProcess(\"$lower\"_s)" "$src/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp"
 done
 
-triplet=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
 # Left out: speech, WebXR, gamepads, DRM-protected media, WebDriver, spelling, accessibility through ATK, the
 # Wayland and DRM platforms (MeoOS draws through the headless one). Kept: what Meet and Discord use, WebRTC,
 # WebCodecs, WebAssembly, AVIF and WOFF2.
-cmake -S "$src" -B /build/build -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
-    -DCMAKE_INSTALL_LIBDIR="lib/$triplet" -DLIBEXEC_INSTALL_DIR="$libexec" \
+cmake -S "$src" -B /build/build -G Ninja -DPORT=WPE -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$prefix \
+    -DCMAKE_INSTALL_LIBDIR=lib -DLIB_INSTALL_DIR=$prefix/lib -DLIBEXEC_INSTALL_DIR="$libexec" \
     -DCMAKE_C_FLAGS=-g0 -DCMAKE_CXX_FLAGS=-g0 \
     -DENABLE_SPEECH_SYNTHESIS=OFF -DUSE_FLITE=OFF -DENABLE_WEBXR=OFF -DENABLE_GAMEPAD=OFF \
     -DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_WEBDRIVER=OFF -DENABLE_API_TESTS=OFF -DENABLE_MINIBROWSER=OFF \
@@ -64,10 +66,17 @@ rm -rf /work/out
 DESTDIR=/work/out ninja -C /build/build install > /work/install.log 2>&1
 find /work/out -name '*.so*' -type f -exec strip --strip-unneeded {} +
 find "/work/out$libexec" -type f -exec strip --strip-unneeded {} +
+# what only a build against it needs
+rm -rf "/work/out$prefix/include" "/work/out$prefix/lib/pkgconfig" "/work/out$prefix/lib/cmake"
 
 # lara-web, against the engine just built (installed into the container too, for pkg-config)
 ninja -C /build/build install > /dev/null
-sh /lara/tools/lara-web.sh /tmp/lara-web > /work/lara-web.log 2>&1
+# MeoOS has no loader for Linux programs: lara-web names the one in the library package (lara-engine.py library
+# does the same for the engine's programs)
+loader=$(basename "$(ls /lib64/ld-linux-x86-64.so.2 /lib/ld-linux-aarch64.so.1 2>/dev/null | head -1)")
+export PKG_CONFIG_PATH=$prefix/lib/pkgconfig
+LARA_LIBS="$(pkg-config --libs wpe-webkit-2.0 wpe-platform-2.0 glib-2.0 gio-unix-2.0) \
+    -Wl,--dynamic-linker=$prefix/lib/$loader" sh /lara/tools/lara-web.sh /tmp/lara-web > /work/lara-web.log 2>&1
 mkdir -p /work/lara-web
 cp /tmp/lara-web/lara-web /work/lara-web/
 strip /work/lara-web/lara-web

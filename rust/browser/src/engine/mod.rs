@@ -95,10 +95,9 @@ impl Engine {
         let (socket, theirs) = Socket::pair()?;
         // SenOS: WebKit's own sandbox cannot run there, and no program may have memory that is writable and
         // executable until it can ask for it (docs/browser.md).
-        // Lara's WebKit (tools/lara-webkit.sh) starts its processes from the app's libexec/, as no app may run
-        // programs of /usr/lib; a copy of it in lib/ beside libexec/ goes before one of the system (docs/browser.md).
-        let libs = std::path::Path::new(path).parent().and_then(|dir| dir.parent()).map(|app| app.join("lib"));
-        let libs = libs.as_deref().and_then(|dir| dir.to_str()).unwrap_or("");
+        // The engine is the library package `webkit` (tools/lara-webkit.sh), whose libraries the loader finds only
+        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit").
+        let libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
         let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
             &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("JSC_useJIT", "false"), ("LD_LIBRARY_PATH", libs),
               ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe")]

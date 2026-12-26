@@ -9,9 +9,11 @@ index, and unpacked into a folder of its own.
                                             the install folder of tools/lara-webkit.sh in place of Debian's WebKit
     lara-engine.py sysroot <dir> <engine>   the engine's files with its headers, to link against: <dir>/root
     lara-engine.py tree <engine> <tools> <out>   the engine as files of a SenOS disk: no links, no documentation
+    lara-engine.py library <tree> <out>     a tree as MeoOS's library package `webkit` (/data/apps/webkit): lib/,
+                                            libexec/, share/, etc/; every program names the loader in lib/
     lara-engine.py check <tree>             every library that a program of the tree names is in the tree
 
-Needs python3, ar and tar."""
+Needs python3, ar and tar; `library` also patchelf."""
 import hashlib, lzma, os, re, shutil, struct, subprocess, sys, urllib.request
 
 MIRROR = 'https://deb.debian.org/debian/'
@@ -258,6 +260,87 @@ def tree(engine_directory, tools_directory, out):
     print(f'{len(files)} files, {total >> 20} MiB in {out}')
 
 
+# The library package that MeoOS installs in /data/apps/webkit (its docs/packages.md, "Dependencies: shared
+# libraries"): an app that depends on it reads these files and starts libexec/ under its own identity.
+LIBRARY = '/data/apps/webkit'
+# Of a tree's usr/share: what nothing on MeoOS reads, and a copy of xkeyboard-config-2 under X11/xkb.
+# The names a MeoOS package holds (its tools/c3pkg.py, path_ok)
+PACKAGE_PATH = re.compile(r'([A-Za-z0-9_+-][A-Za-z0-9._+-]*)(/[A-Za-z0-9_+-][A-Za-z0-9._+-]*)*')
+SHARE_LEFT_OUT = {'bug', 'gcc', 'perl5', 'X11', 'libwacom', 'libinput', 'dictionaries-common', 'lintian'}
+
+
+def interpreter(path):
+    """The loader that an ELF file names (PT_INTERP), or None."""
+    with open(path, 'rb') as file:
+        data = file.read(65536)
+    if data[:6] != b'\x7fELF\x02\x01':
+        return None
+    offset, = struct.unpack_from('<Q', data, 32)
+    size, count = struct.unpack_from('<HH', data, 54)
+    for i in range(count):
+        kind, _, at, _, _, length = struct.unpack_from('<IIQQQQ', data, offset + i * size)
+        if kind == 3:
+            with open(path, 'rb') as file:
+                file.seek(at)
+                return file.read(length).rstrip(b'\0').decode()
+    return None
+
+
+def library(tree_directory, out):
+    """tree_directory: the output of `tree` with our WebKit (its files at data/apps/webkit/)."""
+    if os.path.exists(out):
+        sys.exit(f'{out} exists already')
+    own = os.path.join(tree_directory, LIBRARY.lstrip('/'))
+    if not os.path.isdir(os.path.join(own, 'libexec')):
+        sys.exit(f'{tree_directory}: no {LIBRARY}/libexec, not a tree of our own WebKit (tools/lara-webkit.sh)')
+    moves = []  # (source, path in the package)
+    for folder, _, names in os.walk(tree_directory):
+        for name in names:
+            source = os.path.join(folder, name)
+            relative = os.path.relpath(source, tree_directory)
+            parts = relative.split('/')
+            if relative.startswith(LIBRARY.lstrip('/') + '/'):
+                target = os.path.relpath(source, own)
+            elif parts[0] in ('lib', 'lib64') and name.startswith('ld-linux'):
+                target = 'lib/' + name
+            elif parts[:2] == ['usr', 'lib'] and len(parts) > 3 and parts[2].endswith('-linux-gnu'):
+                target = '/'.join(['lib'] + parts[3:])
+            elif parts[:2] == ['usr', 'share'] and len(parts) > 3 and parts[2] not in SHARE_LEFT_OUT:
+                target = '/'.join(['share'] + parts[2:])
+            elif parts[:2] == ['etc', 'fonts'] or relative == 'etc/ssl/certs/ca-certificates.crt':
+                target = relative
+            else:
+                continue  # programs and data of Debian's services, /etc of the build, usr/lib outside the triplet
+            if not PACKAGE_PATH.fullmatch(target) or len(target) > 100 or target.count('/') > 8:
+                print(f'left out, a path MeoOS packages do not take (characters, 100 bytes, 8 folders): {target}')
+                continue
+            moves.append((source, target))
+    loader = next(t for _, t in moves if t.startswith('lib/ld-linux'))
+    for source, target in moves:
+        path = os.path.join(out, target)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        shutil.copyfile(source, path)
+        shutil.copymode(source, path)
+        # paths that Debian's packages wrote into their configuration and caches
+        if target.startswith('etc/fonts/') or target.endswith(('loaders.cache', '.json')):
+            text = open(path, 'rb').read()
+            for old, new in ((b'/usr/share/', LIBRARY.encode() + b'/share/'), (b'/etc/fonts', LIBRARY.encode() + b'/etc/fonts'),
+                             (re.compile(rb'/usr/lib/[a-z0-9_]+-linux-gnu/'), LIBRARY.encode() + b'/lib/')):
+                text = old.sub(new, text) if hasattr(old, 'sub') else text.replace(old, new)
+            open(path, 'wb').write(text)
+    # MeoOS has no loader of its own for Linux programs: each names the one in the package
+    patched = 0
+    for source, target in moves:
+        path = os.path.join(out, target)
+        if interpreter(path):
+            subprocess.run(['patchelf', '--set-interpreter', f'{LIBRARY}/{loader}', path], check=True)
+            patched += 1
+    longest = max(len(t) for _, t in moves)
+    total = sum(os.path.getsize(os.path.join(out, t)) for _, t in moves)
+    print(f'{len(moves)} files, {total >> 20} MiB in {out}, {patched} programs name {LIBRARY}/{loader}, '
+          f'longest path {longest}')
+
+
 def dynamic(path):
     """(the libraries an ARM64 or x86-64 ELF file names, its soname or None), or None for another file."""
     with open(path, 'rb') as file:
@@ -304,7 +387,7 @@ def check(out):
 
 
 commands = {'toolchain': (toolchain, 1, 1), 'engine': (engine, 1, 3), 'sysroot': (sysroot, 2, 2), 'tree': (tree, 3, 3),
-            'check': (check, 1, 1)}
+            'library': (library, 2, 2), 'check': (check, 1, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in commands or not \
         commands[sys.argv[1]][1] <= len(sys.argv) - 2 <= commands[sys.argv[1]][2]:
     sys.exit(__doc__)

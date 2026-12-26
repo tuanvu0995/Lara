@@ -64,16 +64,54 @@ static void scan_without_fork(void)
     if (!registry || !g_file_test(registry, G_FILE_TEST_EXISTS)) g_setenv("GST_REGISTRY_FORK", "no", FALSE);
 }
 
+/* On MeoOS the engine is the library package `webkit` in /data/apps/webkit. The libraries it took from Debian look
+ * for their files below /usr and /etc; these name the package's copies instead. The caller has set LD_LIBRARY_PATH
+ * (read by the loader before this runs). WebKit's processes inherit all of it. */
+#define LIBRARY "/data/apps/webkit"
+static void use_library_package(const char *cache)
+{
+    if (!g_file_test(LIBRARY "/libexec", G_FILE_TEST_IS_DIR)) return;
+    static const char *const names[][2] = {
+        { "GIO_MODULE_DIR", LIBRARY "/lib/gio/modules" },            /* TLS (glib-networking), proxies */
+        { "GSETTINGS_SCHEMA_DIR", LIBRARY "/share/glib-2.0/schemas" },
+        { "FONTCONFIG_FILE", LIBRARY "/etc/fonts/fonts.conf" },
+        { "XKB_CONFIG_ROOT", LIBRARY "/share/xkeyboard-config-2" },
+        { "GST_PLUGIN_SYSTEM_PATH", LIBRARY "/lib/gstreamer-1.0" },
+        /* FFmpeg's decoders, when the user has downloaded them; GStreamer works without the folder */
+        { "GST_PLUGIN_PATH", "/data/codecs/ffmpeg63/lib" },
+        { "__EGL_VENDOR_LIBRARY_DIRS", LIBRARY "/share/glvnd/egl_vendor.d" },
+        { "LIBGL_DRIVERS_PATH", LIBRARY "/lib/dri" },
+        { "GBM_BACKENDS_PATH", LIBRARY "/lib/gbm" },
+        /* ORC makes code at run time, and MeoOS gives no memory that is writable and executable: its C versions */
+        { "ORC_CODE", "backup" },
+        /* settings kept in memory: dconf would write outside the app's folder */
+        { "GSETTINGS_BACKEND", "memory" },
+#ifdef LARA_GST_DEBUG
+        { "GST_DEBUG", LARA_GST_DEBUG },
+#endif
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(names); i++) g_setenv(names[i][0], names[i][1], FALSE);
+    /* GStreamer's list of plugins: rebuilt when a plugin folder changes (the codec download) */
+    g_autofree char *registry = g_build_filename(cache, "gstreamer-registry.bin", NULL);
+    g_setenv("GST_REGISTRY", registry, FALSE);
+    g_setenv("XDG_CACHE_HOME", cache, FALSE); /* fontconfig's cache */
+    /* where a video being played is buffered on disk; WebKit's own choice, /var/tmp, an app may not write */
+    g_autofree char *media = g_build_filename(cache, "media", NULL);
+    g_mkdir_with_parents(media, 0700);
+    g_setenv("WPE_SHELL_MEDIA_DISK_CACHE_PATH", media, FALSE);
+}
+
 int main(void)
 {
     g_set_prgname("lara-web");
-    scan_without_fork();
     /* On SenOS an installed app may write only its own data folder, which C3_APPDATA names */
     const char *own = g_getenv("C3_APPDATA");
     g_autofree char *data = own ? g_build_filename(own, "data", NULL) : g_build_filename(g_get_user_data_dir(), "lara", NULL);
     g_autofree char *cache = own ? g_build_filename(own, "cache", NULL) : g_build_filename(g_get_user_cache_dir(), "lara", NULL);
     g_mkdir_with_parents(data, 0700);
     g_mkdir_with_parents(cache, 0700);
+    use_library_package(cache);
+    scan_without_fork();
 
     g_autoptr(WPEDisplay) display = lara_display_new();
     g_autoptr(GError) error = NULL;

@@ -35,11 +35,15 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "jit")) setenv("JSC_useJIT", "true", 1), argc--, argv++;
     const char *url = argc > 1 ? argv[1] : PAGE;
     /* the app's folder: where this program is (/data/apps/<id>/app.elf), so that any app can be the test */
-    char app[256], engine[300], libs[300];
+    char app[256], engine[300], libs[320];
     snprintf(app, sizeof app, "%s", argv[0][0] == '/' ? argv[0] : "/data/apps/step6/app.elf");
     *strrchr(app, '/') = 0;
     snprintf(engine, sizeof engine, "%s/libexec/lara-web", app);
-    snprintf(libs, sizeof libs, "%s/lib", app);
+    /* the engine: the library package `webkit` when installed, else a copy in the app's own lib/ */
+    if (!access("/data/apps/webkit/libexec", F_OK))
+        snprintf(libs, sizeof libs, "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib");
+    else
+        snprintf(libs, sizeof libs, "%s/lib", app);
     setenv("LD_LIBRARY_PATH", libs, 1);
     setenv("G_MESSAGES_DEBUG", "all", 0);
     const char *data = getenv("C3_APPDATA");
@@ -57,7 +61,9 @@ int main(int argc, char **argv)
     close(pair[1]);
 
     const uint32_t *pixels = NULL;
-    int width = 0, height = 0, frames = 0, titled = 0, loaded = 0;
+    int width = 0, height = 0, frames = 0, titled = 0, loaded = 0, done = 0;
+    /* a page whose address ends in "#wait" is followed until its title starts with "done:" (a media test) */
+    int wait = strlen(url) > 5 && !strcmp(url + strlen(url) - 5, "#wait");
     for (;;) {
         struct pollfd ready = { pair[0], POLLIN, 0 };
         if (poll(&ready, 1, 1000) <= 0) {
@@ -89,6 +95,7 @@ int main(int argc, char **argv)
         double at = (now_ms() - started) / 1000;
         printf("page: %6.1f s  message %u view %u  %d %d %d %d  %.60s\n", at, h.type, h.view, h.value[0], h.value[1], h.value[2], h.value[3], text);
         if (h.type == LARA_TITLE && !strncmp(text, "loop", 4)) titled = 1;
+        if (h.type == LARA_TITLE && !strncmp(text, "done:", 5)) { printf("page: title %s\n", text); done = 1; }
         if (h.type == LARA_LOADING && h.value[0] == 0) loaded = 1;
         if (h.type == LARA_FAILED) { printf("page: FAIL the load failed (%s): %s\n", h.value[0] ? "certificate" : "other", text); break; }
         if (h.type == LARA_HELLO) {
@@ -115,7 +122,7 @@ int main(int argc, char **argv)
             else printf("page: cannot write %s: %s\n", path, strerror(errno));
             say(pair[0], LARA_FRAME_DONE, 1, 0, 0, NULL);
             /* the local page says when its script has run; another page: some frames after it has finished */
-            if (url != PAGE ? loaded && frames > 1 : (pixels[corner] & 0xffffff) == 0x206040 && titled) break;
+            if (wait ? done : url != PAGE ? loaded && frames > 1 : (pixels[corner] & 0xffffff) == 0x206040 && titled) break;
         }
     }
     FILE *procs = fopen("/proc/procs", "r");
