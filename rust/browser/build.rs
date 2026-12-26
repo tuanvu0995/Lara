@@ -4,8 +4,8 @@
 use std::env;
 use std::process::Command;
 
-/// The repository root, seen from this crate.
-const ROOT: &str = "../..";
+/// The root of MeoOS, which carries Lara at lara/, seen from this crate.
+const ROOT: &str = "../../..";
 const DRAWING: [&str; 3] = ["gui/gfx.c", "gui/gfx_fontdata.c", "gui/icons12.c"];
 
 fn run(command: &mut Command) {
@@ -31,7 +31,7 @@ fn main() {
             "-fno-stack-protector",
             // The cross compiler brings no C library: the headers for third-party code of the tree serve.
             "-isystem",
-            "../../include/libc",
+            "../../../include/libc",
         ]
     } else {
         &[]

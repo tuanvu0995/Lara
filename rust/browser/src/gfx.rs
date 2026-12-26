@@ -9,6 +9,18 @@ pub const BODY: c_int = 0;
 pub const BOLD: c_int = 1;
 pub const SMALL: c_int = 2;
 
+/// The faces of the font atlas, as the toolkit names them (rust/meokit/src/gfx.rs): the design tokens name
+/// one of them.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub enum Font {
+    Body = 0,
+    Bold = 1,
+    Small = 2,
+    Large = 3,
+    SemiBold = 4,
+}
+
 /// `struct gfx_surface`.
 #[repr(C)]
 struct Surface {
