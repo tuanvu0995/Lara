@@ -59,6 +59,7 @@ neither side waits for the other.
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
 | `FRAME_DONE` | the last picture is on screen: the next may be written |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
+| `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
 
 | `lara-web` sends | Meaning |
 |---|---|
@@ -556,7 +557,6 @@ page refused the automated browser; the cause is not known.
 - WebKit's disk cache on SenOS (needs hard links, or a cache that does without them).
 - The test build of Lara needs "All files" patched into its manifest (`tools/senos-steps/patch-manifest.py`) and a
   hand-written `pkg.info`: no package of Lara exists yet.
-- The system's dark or light setting does not reach pages.
 - Sound and video on SenOS (nothing tried).
 - Search suggestions, history list, bookmarks, find in page, zoom, private tabs, clearing history and
   cookies.

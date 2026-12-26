@@ -143,6 +143,7 @@ impl<W: Window> App<W> {
         if urls.is_empty() && reopened.is_empty() {
             app.new_tab()?;
         }
+        app.engine.set_dark(theme.dark)?;
         Ok(app)
     }
 
@@ -403,6 +404,7 @@ impl<W: Window> App<W> {
             Event::Redraw => self.dirty = true,
             Event::Theme { dark } if self.follows_system => {
                 self.theme = if dark { &theme::DARK } else { &theme::LIGHT };
+                self.engine.set_dark(dark)?;
                 self.dirty = true;
             }
             Event::Theme { .. } => {}

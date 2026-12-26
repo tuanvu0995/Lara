@@ -432,6 +432,11 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         }
         return;
     }
+    if (h->type == LARA_THEME) {
+        wpe_settings_set_boolean(wpe_display_get_settings(display), WPE_SETTING_DARK_MODE, v[0] != 0,
+                                 WPE_SETTINGS_SOURCE_APPLICATION, NULL);
+        return;
+    }
     if (h->type == LARA_CANCEL || h->type == LARA_RETRY) {
         struct download *d = g_hash_table_lookup(downloads, GINT_TO_POINTER(v[0]));
         if (h->type == LARA_RETRY) download_again(d);

@@ -38,6 +38,7 @@ enum {
     LARA_SAVE,        /* text: address to download */
     LARA_CANCEL,      /* download id */
     LARA_RETRY,       /* download id */
+    LARA_THEME,       /* 1 dark, 0 light: what pages get as prefers-color-scheme */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };

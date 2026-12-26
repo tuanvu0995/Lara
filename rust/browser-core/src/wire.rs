@@ -31,6 +31,8 @@ pub enum Command {
     Save,
     Cancel,
     Retry,
+    /// value[0]: 1 dark, 0 light, for `prefers-color-scheme`.
+    Theme,
 }
 
 /// Numbers of what the engine sends.

@@ -285,6 +285,11 @@ impl Engine {
         self.send(Command::Cancel, 0, [id as i32, 0, 0, 0], "")
     }
 
+    /// Tells pages the look (`prefers-color-scheme`).
+    pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
+        self.send(Command::Theme, 0, [i32::from(dark), 0, 0, 0], "")
+    }
+
     pub fn retry_download(&mut self, id: u64) -> Result<(), Error> {
         self.send(Command::Retry, 0, [id as i32, 0, 0, 0], "")
     }
