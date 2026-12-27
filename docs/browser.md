@@ -174,13 +174,14 @@ kernel work in the table above is there. Until then `lara-web` is only compiled,
 
 ## Packaging
 
-**Planned; nothing is built.** Decided by the owner (2026-12-25): WebKit and its libraries are **one shared package
+**Built:** both packages below exist (`tools/lara-packages.sh`, [the library package](#the-library-package-webkit)).
+Decided by the owner (2026-12-25): WebKit and its libraries are **one shared package
 outside the base system**. Lara depends on it, and other apps may later use it as their web view. So the system
 stays small for who does not browse, and a second web app adds little.
 
 | Package | Content |
 |---|---|
-| `webkit` (the engine) | `libWPEWebKit` and its processes, GLib, ICU, Mesa and LLVM, GStreamer and its plugins (with the plugin registry built beforehand), TLS, fonts, certificates |
+| `webkit` (the engine) | `libWPEWebKit` and its processes, GLib, ICU, Mesa (without LLVM), GStreamer and its plugins (with the plugin registry built beforehand), TLS, fonts, certificates |
 | `lara` | `app.elf` (the window), `libexec/lara-web`, the icon (`rust/browser/lara.txt`) |
 
 `lara-web` belongs to Lara, not to the engine: it is Lara's side of the protocol. A web view interface for other
@@ -310,13 +311,7 @@ decoder of at least marginal rank, so `lara-web` only has to add the package's f
 libraries to the loader's path, and GStreamer's registry has to be built again. **Planned**, public releases included:
 a bar that offers to install a codec a page asks for, shown only when a source offers it.
 
-What the system needs before such packages can exist:
-
-- **Packages** ([packages.md](packages.md)): at most 32 files and 32 MB per package today, and no dependency of one
-  package on another.
-- **Paths**: WebKit looks for its processes and libraries where it was built to, so the engine package has to keep
-  those paths or WebKit is built for MeoOS.
-- **Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
+**Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
 
 ## Steps run on MeoOS
 
@@ -410,8 +405,17 @@ https pages (Wikipedia; the YouTube home page through the steps). The engine is 
 - gives it `GALLIUM_DRIVER=softpipe` (otherwise the web process ends with "Could not create EGL display") and
   `GIGACAGE_ENABLED=0`, as the steps do.
 
-Seen in that session: WebKit's disk cache fails on every entry ("Failed to create hard link"), since SenFS has no hard
-links; the YouTube home page takes about 1 GB in the web process with the JIT off.
+Seen in that session: the YouTube home page takes about 1 GB in the web process with the JIT off.
+
+**The disk cache works** since MeoOS has hard links (its docs/links-design.md, section 6; before, every entry failed
+with "Failed to create hard link"). It is in `<home>/.appdata/lara/cache/WebKitCache`. **Measured** 2026-12-27, Lara
+0.4.1 with WebKit 2.54.4, ARM64 QEMU, MeoOS `b7159fee`:
+
+- A test page with a style sheet, a picture and four scripts of 300 kB, all cacheable but the page itself: after Lara
+  was closed and started again, only the page was asked of the server, and everything on it was there. No hard link
+  failed.
+- Size: 2.5 MB after that page, 22 MB after also opening a Wikipedia article, the BBC's front page and a GitHub
+  repository. The upper limit is WebKit's own and was not reached or tested.
 
 ## Test programs for the kernel work
 
@@ -633,12 +637,8 @@ Some starts took up to 9 s while the Linux machine running QEMU was busy with ot
 
 ## Not done
 
-- WebKit's disk cache on MeoOS (needs hard links, or a cache that does without them).
-- The test build of Lara needs "All files" patched into its manifest (`tools/senos-steps/patch-manifest.py`) and a
-  hand-written `pkg.info`: no package of Lara exists yet.
-- Sound and video on MeoOS (nothing tried).
-- Search suggestions, history list, bookmarks, find in page, private tabs, clearing history and
-  cookies.
+- Sound on MeoOS (not tested). Video was tested without a window only ([above](#the-library-package-webkit)).
+- Search suggestions, history list, bookmarks, private tabs, clearing history, cookies and the disk cache.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.
 - Drag and drop, touch.
