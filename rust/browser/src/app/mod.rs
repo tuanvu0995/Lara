@@ -1146,21 +1146,15 @@ fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     [x, y, right - x, bottom - y]
 }
 
-/// The folder whose permission reading `path` needs; none for the hidden folders at the top of home, Lara's own
-/// among them, which the system allows or refuses without asking.
+/// The folder whose permission reading `path` needs; none anywhere else, where the system allows Lara's own
+/// folder and refuses the rest without asking.
 fn folder_of(path: &str) -> Option<Folder> {
-    let path = std::path::Path::new(path);
-    let Some(home) = std::env::var_os("HOME") else {
-        return Some(Folder::Other);
-    };
-    let Ok(inside) = path.strip_prefix(&home) else {
-        return Some(Folder::Other);
-    };
+    let home = std::env::var_os("HOME")?;
+    let inside = std::path::Path::new(path).strip_prefix(&home).ok()?;
     match inside.iter().next().and_then(|part| part.to_str()) {
         Some("Downloads") => Some(Folder::Downloads),
         Some("Documents") => Some(Folder::Documents),
         Some("Desktop") => Some(Folder::Desktop),
-        Some(name) if name.starts_with('.') => None,
-        _ => Some(Folder::Other),
+        _ => None,
     }
 }

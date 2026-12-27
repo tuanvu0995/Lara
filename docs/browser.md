@@ -549,11 +549,12 @@ that its owner sends in pieces (INCR) is not taken. The middle-button selection 
 
 A `file://` page is read by the web process, which runs as Lara, so the system's rules for Lara decide
 (MeoOS docs/sandbox-design.md, paths). Lara's own folder `<home>/.appdata/lara` needs nothing. For everything else
-the window asks before opening the address, each folder by its own question, once: `Downloads`, `Documents` and
-`Desktop` by their folder permissions, anywhere else by "All files". Nothing is asked at start; downloads ask for
-`Downloads` when the first one starts. A page that cannot be read shows "Can't read this file"; "File not found"
-only when the system says the file is missing, as it hides files Lara may not see. Tested on ARM64 QEMU
-27 December: Downloads and Documents asked, allowed, drawn; `<home>/plain.html` asked for All files, denied, refused.
+the window asks before opening an address in `Downloads`, `Documents` or `Desktop`, each folder by its own
+question, once. Lara does not ask for "All files": a page anywhere else shows "Can't read this file". Opening or
+saving a file elsewhere waits for the system's file chooser, which installed apps cannot use yet. Nothing is asked
+at start; downloads ask for `Downloads` when the first one starts. "File not found" only when the system says the
+file is missing, as it hides files Lara may not see. Tested on ARM64 QEMU 27 December: Downloads, Documents and
+Desktop asked, allowed, drawn; `<home>/plain.html` refused without a question.
 
 ## Design notes
 

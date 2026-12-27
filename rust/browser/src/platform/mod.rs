@@ -75,6 +75,4 @@ pub enum Folder {
     Downloads,
     Documents,
     Desktop,
-    /// Anywhere else outside the app's own folder: "All files".
-    Other,
 }
