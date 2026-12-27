@@ -1,17 +1,17 @@
 # Lara
 
-Lara is the web browser of SenOS: a window of our own around the engine of [WPE WebKit](https://wpewebkit.org).
+Lara is the web browser of MeoOS: a window of our own around the engine of [WPE WebKit](https://wpewebkit.org).
 
 **State (2026-12-25).** The engine was changed from Ladybird to WPE WebKit by the owner's decision: the sites
 in daily use (YouTube, GitHub, Claude, ClickUp) matter more than size, and the engine is downloaded with the app.
 This document is the design of the WebKit build. The window is written and runs; the engine process, `lara-web`,
-is written but **has not been linked or run**: no page has been shown through it. Nothing of the engine runs on SenOS. Lara is not part of the
+is written but **has not been linked or run**: no page has been shown through it. Nothing of the engine runs on MeoOS. Lara is not part of the
 system image and `make` does not build it.
 
 ## Processes
 
 ```
-lara            window, tabs, address bar, menus, downloads list, settings    (Rust, static; a SenOS window)
+lara            window, tabs, address bar, menus, downloads list, settings    (Rust, static; a MeoOS window)
   |  socket pair (SOCK_SEQPACKET), pictures in shared memory
 lara-web        WebKit's "UI process": one web view per tab, and a WPE platform of our own    (C, glibc)
   |  WebKit's own IPC
@@ -35,7 +35,7 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard, the menus, the downloads and the settings |
 | `rust/browser/src/engine/` | the connection to `lara-web`: the protocol, the views' state and the shared pictures |
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
-| `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its SenOS form |
+| `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
 | `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`display.c`), the web views (`views.c`), `main.c` |
 | `rust/browser/lara.txt` | the app icon, as `tools/c3pkg.py icon` reads it |
 
@@ -98,7 +98,7 @@ Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/605.1.15 (KHTML, like Gecko) Versio
 
 `lara-web` takes WebKit's own string, so the versions follow the engine, and changes two things: ` Lara/1.0` is added
 at the end (the owner's wish, 2026-12-25), and the system's name reads `Linux`. WebKit takes that name from `uname()`,
-which on SenOS answers `c3os` (**seen** in SenOS: `X11; c3os aarch64`); sites may treat an unknown system as a bot.
+which on MeoOS answers `c3os` (**seen** in MeoOS: `X11; c3os aarch64`); sites may treat an unknown system as a bot.
 The kernel's `uname` is not changed for this.
 
 **To test once Lara runs:** YouTube, GitHub, ClickUp and claude.ai. If one refuses the suffix, it is dropped. What was
@@ -127,7 +127,7 @@ is 718x433: the content of the design's 720x460 window. The window's title is th
 
 Tests of the pure logic: `cargo test --manifest-path rust/browser-core/Cargo.toml`.
 
-## On SenOS
+## On MeoOS
 
 The window part is built with the `senos` feature as a static-PIE program and runs today, without an engine:
 window, tabs, address field, menus, downloads list, Settings tab, both themes (checked in QEMU, 2026-12-25, with
@@ -148,18 +148,18 @@ until it is a package that asks).
 | CA certificates, fonts, GLib modules (TLS through `glib-networking`) | any `https` page | assumed |
 | EGL without a window system (Mesa llvmpipe with LLVM) | WebKit composites with GL even when it paints on the CPU | assumed: both were loaded in the measured runs |
 | GStreamer's `osssink` on `/dev/dsp` (`libgstossaudio.so`, Debian `gstreamer1.0-plugins-good` 1.28) | sound | read from the source, not run: every request it makes is there ([audio-design.md](audio-design.md)); S16 only, 1 or 2 channels, up to 48 kHz; the kernel must be built with `AUDIO=1` |
-| WebKit's sandbox (bubblewrap, namespaces, seccomp) | isolating web processes | not available on SenOS; see below |
+| WebKit's sandbox (bubblewrap, namespaces, seccomp) | isolating web processes | not available on MeoOS; see below |
 
 The full list of system calls of one page load is in the measurement notes (87 calls, JIT off).
 
-**Security gap, to be decided.** On SenOS WebKit's own sandbox cannot run
-(`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`). Until the web processes are restricted by SenOS's own sandbox,
+**Security gap, to be decided.** On MeoOS WebKit's own sandbox cannot run
+(`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`). Until the web processes are restricted by MeoOS's own sandbox,
 a flaw in WebKit reaches everything Lara may do.
 
 ## JIT and writable memory
 
 With its JIT on, WebKit reserves 512 MB of memory that is writable and executable at once, in the UI, network and
-web processes (**measured**, WPE 2.54.4). SenOS refuses such memory to everyone. With the calls refused, the test
+web processes (**measured**, WPE 2.54.4). MeoOS refuses such memory to everyone. With the calls refused, the test
 pages still work, without a JIT: a JavaScript loop took 570 ms instead of 33 ms (**measured** on Linux).
 
 Decided by the owner (2026-12-25): an app may be configured to get this exception. Built in MeoOS (`8e4ff5e1`
@@ -169,7 +169,7 @@ sandbox allows `jit` gets writable and executable anonymous memory. `tools/lara-
 QEMU (KVM, 4 cores, packages installed with `pkg install`), 2026-12-27: a 3·10⁷-step loop took 599 ms with the JIT
 against 2234 ms without, building and sorting 2·10⁵ objects 112 ms against 279 ms (**measured**).
 
-**No trial on Linux first** (the owner's decision, 2026-12-25): Lara with its engine is first run on SenOS, once the
+**No trial on Linux first** (the owner's decision, 2026-12-25): Lara with its engine is first run on MeoOS, once the
 kernel work in the table above is there. Until then `lara-web` is only compiled, never linked or run.
 
 ## Packaging
@@ -187,7 +187,7 @@ stays small for who does not browse, and a second web app adds little.
 apps is later work.
 
 **Sizes**, **measured** by adding up Debian forky arm64 package metadata (`Installed-Size` and download `Size`, MiB; not
-installed or assembled on SenOS):
+installed or assembled on MeoOS):
 
 | Set | Installed | Download |
 |---|---|---|
@@ -215,10 +215,10 @@ softpipe context made all its 192 texture caches at once and touched about 12 Mi
 about 12 contexts even for an empty page, so 150 MiB of every tab was those caches. The patch makes a cache when a
 texture is first bound to its slot. See [Memory and start](#memory-and-start).
 
-**To measure on SenOS, later:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
+**To measure on MeoOS, later:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
 `llvmpipe` (`GALLIUM_DRIVER=softpipe`), which all measurements above used. The comparison does not reopen the
 decision; it shows how soon applications need the GPU. This is a matter of packaging and does not delay the first
-page on SenOS.
+page on MeoOS.
 
 **The engine tree, measured** (files of `tools/lara-engine.py tree` with Debian's Mesa, 2026-12-25; not yet laid out
 as a package): 2865 files, 665 MiB, no links (the packages unpack with 1147), 20 programs, one path longer than 100
@@ -229,7 +229,7 @@ characters and one file name outside `A-Z a-z 0-9 . _ - +` (both not needed). Wi
 `/usr/lib/aarch64-linux-gnu/wpe-webkit-2.0/` (`WEBKIT_EXEC_PATH` only in developer builds, which Debian's is not), the
 injected bundle below it (`WEBKIT_INJECTED_BUNDLE_PATH` overrides), data in `/usr/share/wpe-webkit-2.0/`, and every
 program names the loader `/lib/ld-linux-aarch64.so.1`. To move the engine to `/data/apps/webkit/`: an alias of those
-paths in SenOS, a patch of the path strings in the library (the new path is shorter; **untried**), or a WebKit of our
+paths in MeoOS, a patch of the path strings in the library (the new path is shorter; **untried**), or a WebKit of our
 own (hours of build time). Lara now builds its own (below).
 
 ### Our WebKit
@@ -292,7 +292,7 @@ Turning features off barely shrinks the library. Next: Mesa without LLVM for bot
 less), then perhaps `-Os` and `--gc-sections` (**untried**).
 
 **Codecs** (the owner's decisions, 2026-12-25). Patents, unlike licences, are not settled by open source, so a public
-release of SenOS ships **no decoder of H.264, H.265 or AAC**. The `webkit` package decodes VP8, VP9 (`libvpx`), AV1
+release of MeoOS ships **no decoder of H.264, H.265 or AAC**. The `webkit` package decodes VP8, VP9 (`libvpx`), AV1
 (`gstreamer1.0-dav1d`), Opus, Vorbis and MP3, in MP4, WebM and Ogg. `tools/lara-engine.py` leaves out
 `gstreamer1.0-libav` and FFmpeg, `libde265`, x264 and x265 (**measured**: the tree is 554 MiB, 506 ELF files, and no
 such decoder is in it; `libheif` stays with its `dav1d` plugin only). Without a decoder WebKit answers that it cannot
@@ -303,7 +303,7 @@ Video, Mesa's ANV and GStreamer's `vulkanh264dec`, `vulkanh265dec` and `vulkanav
 carries. The chip's maker licensed the decoder in it, so this is shipped; it needs MeoOS's Vulkan on a real Intel GPU
 first (**planned**, not built). On a computer without one, those types play only with the downloaded package below.
 
-The patented codecs may only come from someone else, never shipped or hosted by SenOS: Debian's FFmpeg and
+The patented codecs may only come from someone else, never shipped or hosted by MeoOS: Debian's FFmpeg and
 `gstreamer1.0-libav`, or a third party's repository for AAC (not Cisco's H.264: the owner, 2026-12-26). They go into the optional package
 `media-codecs`, shared with the Video app; Lara declares `optional-depends = media-codecs:N`. WebKit uses any GStreamer
 decoder of at least marginal rank, so `lara-web` only has to add the package's folder to `GST_PLUGIN_PATH` and its
@@ -315,10 +315,10 @@ What the system needs before such packages can exist:
 - **Packages** ([packages.md](packages.md)): at most 32 files and 32 MB per package today, and no dependency of one
   package on another.
 - **Paths**: WebKit looks for its processes and libraries where it was built to, so the engine package has to keep
-  those paths or WebKit is built for SenOS.
+  those paths or WebKit is built for MeoOS.
 - **Identity**: the engine's processes run as part of the app that started them, with that app's permissions.
 
-## Steps run on SenOS
+## Steps run on MeoOS
 
 2026-12-25, emulated QEMU, kernel of branch `processes-file-map` (5642cf6), the engine of
 [`tools/lara-engine.py`](../tools/lara-engine.py) (Debian's Mesa), JIT, Gigacage and WebKit's sandbox off. The programs
@@ -343,11 +343,11 @@ Still seen: fontconfig prints "Cannot load default config file" although text is
 by the sandbox; `app.jit` takes only lower-case helper names. A program has to be an installed app that asks for "All
 files" and is allowed it, to read its libraries in `/lib`; run by its path it gets "Permission denied" from the loader.
 
-## First run on SenOS
+## First run on MeoOS
 
-The engine was built on a Linux machine and runs on SenOS since 2026-12-26 (below).
+The engine was built on a Linux machine and runs on MeoOS since 2026-12-26 (below).
 
-**Waits for** (table in [On SenOS](#on-senos)): the dynamic loader; 8 GB reservations per process; `clone3` and
+**Waits for** (table in [On MeoOS](#on-meoos)): the dynamic loader; 8 GB reservations per process; `clone3` and
 `execve` for the helper processes; `SOCK_SEQPACKET` pairs that pass descriptors, and `memfd`; EGL through Mesa.
 
 **No real `fork` is needed, as far as was seen** (**untested**). The one plain fork in the traced runs was
@@ -371,7 +371,7 @@ python3 tools/lara-engine.py check <tree>                 # no program names a l
 then held about 250 MiB of VA-API drivers, copies of the GL driver, which the script now leaves out. Nothing of it has
 run.
 
-**Files of the test disk**, at the paths they have on Debian; SenOS has no symbolic links, so every library is a file
+**Files of the test disk**, at the paths they have on Debian; MeoOS has no symbolic links, so every library is a file
 under the name the programs ask for:
 
 | What | Where |
@@ -383,12 +383,12 @@ under the name the programs ask for:
 | GStreamer plugins and a registry built beforehand | `/usr/lib/aarch64-linux-gnu/gstreamer-1.0/`, a file named by `GST_REGISTRY` |
 | fonts and fontconfig's configuration | `/usr/share/fonts/`, `/etc/fonts/`, `/usr/share/fontconfig/` |
 | keyboard data, GLib schemas | `/usr/share/X11/xkb/`, `/usr/share/glib-2.0/schemas/` |
-| Lara: the SenOS build of the window, and `lara-web` | `/opt/lara`, `/data/apps/lara/libexec/lara-web` |
+| Lara: the MeoOS build of the window, and `lara-web` | `/opt/lara`, `/data/apps/lara/libexec/lara-web` |
 
 The disk is made with `senfs` (the engine needs well over the usual 128 MB: 2 GB to be safe):
 
 ```sh
-# put lara-web and the SenOS build of the window into <tree> first
+# put lara-web and the MeoOS build of the window into <tree> first
 make -C senfs tool
 senfs/build/senfs mkfs big.img --create 2G
 senfs/build/senfs put big.img -r --parents --mode 755 <tree> /
@@ -396,8 +396,8 @@ make SOC=qemu-virt BUILD=build-browser DISK=big.img QEMU_MEM=2G qemu
 ```
 
 **Lara in a desktop session (2026-12-26, QEMU on an M-series Mac, HVF, 2 GB):** Lara opens its window and loads
-https pages (Wikipedia; the YouTube home page through the steps). The engine is on in the SenOS build too (the shell's
-`export` reaches no program, so `LARA_WEB` could not turn it on); `--no-engine` leaves it out. On SenOS Lara:
+https pages (Wikipedia; the YouTube home page through the steps). The engine is on in the MeoOS build too (the shell's
+`export` reaches no program, so `LARA_WEB` could not turn it on); `--no-engine` leaves it out. On MeoOS Lara:
 
 - opens its window first and asks for the network permission from it (`C3_sbx_request`), then starts `lara-web`:
   WebKit's network process is a helper, and a helper never asks the user. The system shows the question only to
@@ -418,7 +418,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 `tools/ladder/` holds small programs that ask for one kernel feature after another.
 
 - `build.sh` collects a dynamic program, threads and a helper with shared memory over a socket (also as static
-  programs, which need no dynamic loader) with their libraries into a tree for a SenOS disk. Its last two steps still
+  programs, which need no dynamic loader) with their libraries into a tree for a MeoOS disk. Its last two steps still
   start Ladybird's helpers and are obsolete.
 - `gsubprocess.c` (a child with GLib's `GSubprocess` and a socket), `wpe-helper.c` (WebKit's network or web process
   alone) and `egl.c` (EGL without a window system) are WebKit's steps. They passed on Linux; `build.sh` does not build
@@ -489,7 +489,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red, and how far it
 got ("12.0M of 36.2M" when the size is known). Its button
 stops a running download or tries a failed one again. Files are saved without a question into
-`$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates. On SenOS the first download asks for the Downloads
+`$XDG_DOWNLOAD_DIR`, or else `~/Downloads`, which the browser creates. On MeoOS the first download asks for the Downloads
 folder permission (`downloads`, declared in the manifest); lara-web waits for lara's answer (`WHERE`, `FOLDER`),
 and a refusal fails the download with "No permission for the Downloads folder". A response a page cannot show, or
 one sent as `Content-Disposition: attachment`, becomes a download.
@@ -518,7 +518,7 @@ no message that clears its data yet.
 The browser keeps two files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`), readable by
 their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen = on|off`, one per line) and, while
 reopening is on, `tabs` (one address per line). Turning it off deletes `tabs`. History and cookies are the
-engine's, kept by `lara-web` in the same folder. A SenOS settings screen that sets the search engine would write the `search`
+engine's, kept by `lara-web` in the same folder. A MeoOS settings screen that sets the search engine would write the `search`
 line.
 
 **Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
@@ -633,10 +633,10 @@ Some starts took up to 9 s while the Linux machine running QEMU was busy with ot
 
 ## Not done
 
-- WebKit's disk cache on SenOS (needs hard links, or a cache that does without them).
+- WebKit's disk cache on MeoOS (needs hard links, or a cache that does without them).
 - The test build of Lara needs "All files" patched into its manifest (`tools/senos-steps/patch-manifest.py`) and a
   hand-written `pkg.info`: no package of Lara exists yet.
-- Sound and video on SenOS (nothing tried).
+- Sound and video on MeoOS (nothing tried).
 - Search suggestions, history list, bookmarks, find in page, private tabs, clearing history and
   cookies.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.

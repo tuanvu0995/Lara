@@ -8,7 +8,7 @@ Lara is the web browser of MeoOS. It has two parts:
   2.54.4 headless and hands the window its frames over a socket.
 
 How it is built, how the two parts talk and what works: [docs/browser.md](docs/browser.md). Some of that
-document still says SenOS, the earlier name of MeoOS.
+document still says MeoOS, the earlier name of MeoOS.
 
 ## State
 
