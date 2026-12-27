@@ -94,6 +94,8 @@ static void use_library_package(const char *cache)
         { "ORC_CODE", "backup" },
         /* settings kept in memory: dconf would write outside the app's folder */
         { "GSETTINGS_BACKEND", "memory" },
+        /* share/mime: types of file names (the video controls' icons are found by theirs) */
+        { "XDG_DATA_DIRS", LIBRARY "/share" },
 #ifdef LARA_GST_DEBUG
         { "GST_DEBUG", LARA_GST_DEBUG },
 #endif

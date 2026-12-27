@@ -274,6 +274,8 @@ as the app that starts them.
   xkb, GStreamer plugins (plus `/data/codecs/ffmpeg63/lib` for the downloaded codecs, its registry in the app's
   cache), EGL/GBM/DRI; settings in memory (dconf would write outside the app's folder); `ORC_CODE=backup` (no
   writable and executable memory); media buffered in `<cache>/media` (WebKit's `/var/tmp` is not the app's).
+  `XDG_DATA_DIRS=<webkit>/share` for `share/mime/globs2`, which `tools/lara-engine.py tree` writes from
+  `mime/packages`: without a file type for `Pause.svg` and the like, a video's own controls have no buttons.
 * The window gives `LD_LIBRARY_PATH=/data/apps/webkit/lib:…/pulseaudio:…/libproxy:/data/codecs/ffmpeg63/lib`.
 
 **Measured** (2026-12-26, headless step 6, MeoOS `517f162a`, both architectures): `webkit.c3pkg` 575 MB (ARM64)
