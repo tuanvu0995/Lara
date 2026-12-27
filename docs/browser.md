@@ -59,6 +59,7 @@ neither side waits for the other.
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
 | `FRAME_DONE` | the last picture is on screen: the next may be written |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
+| `ZOOM` | the page's size in percent |
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
@@ -429,7 +430,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
   Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
 - **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
-  tab), Edit (Cut, Copy, Paste, Select all) and View (Reload, Back, Forward). Back and Forward are dimmed when there
+  tab), Edit (Cut, Copy, Paste, Select all) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
   is nowhere to go; the system adds its own items (Close window, Quit, the Window and Help menus).
 - **Full screen** of a page (a video's button, `requestFullscreen`): the window goes full screen
   (`win_set_fullscreen`, allowed right after the click) and the page alone fills it, without tabs or toolbar. Esc, the
@@ -468,6 +469,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 | Ctrl+R, F5 | reload or stop |
 | Ctrl+J | the downloads list |
 | Alt+Left, Alt+Right | back, forward |
+| Ctrl+=, Ctrl+-, Ctrl+0 | zoom the tab's page in, out, back to 100% (50% to 300%) |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 
 **Downloads** (the menu button, or Ctrl+J; a 320 px list under the button, newest first). Each job shows its
@@ -569,7 +571,7 @@ page refused the automated browser; the cause is not known.
 - The test build of Lara needs "All files" patched into its manifest (`tools/senos-steps/patch-manifest.py`) and a
   hand-written `pkg.info`: no package of Lara exists yet.
 - Sound and video on SenOS (nothing tried).
-- Search suggestions, history list, bookmarks, find in page, zoom, private tabs, clearing history and
+- Search suggestions, history list, bookmarks, find in page, private tabs, clearing history and
   cookies.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.
 - Alerts and other questions of a page are refused, so `<select>` lists do not open.

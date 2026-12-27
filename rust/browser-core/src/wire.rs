@@ -35,6 +35,7 @@ pub enum Command {
     Theme,
     Folder,
     Unfullscreen,
+    Zoom,
 }
 
 /// Numbers of what the engine sends.

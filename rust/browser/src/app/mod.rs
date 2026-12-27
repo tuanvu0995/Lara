@@ -17,6 +17,9 @@ use crate::platform::Window;
 use crate::popup;
 use crate::theme::{self, METRICS, Theme};
 
+/// The sizes a page can be zoomed to, in percent.
+const ZOOM_STEPS: [u32; 12] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
+
 mod clipboard;
 mod downloads;
 mod menus;
@@ -721,9 +724,30 @@ impl<W: Window> App<W> {
             Key::Tab if ctrl => self.select(|tabs| tabs.cycle(if shift { -1 } else { 1 }))?,
             Key::Left if alt => self.go(-1)?,
             Key::Right if alt => self.go(1)?,
+            Key::Char('=' | '+') if ctrl => self.zoom(1)?,
+            Key::Char('-' | '_') if ctrl => self.zoom(-1)?,
+            Key::Char('0') if ctrl => self.zoom(0)?,
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// One step bigger (1), smaller (-1) or back to 100% (0), for the active tab.
+    pub(super) fn zoom(&mut self, step: i32) -> Result<(), Error> {
+        let Some(view) = self.view() else {
+            return Ok(());
+        };
+        let now = self.engine.zoom(view);
+        let next = match step {
+            0 => 100,
+            1 => ZOOM_STEPS.iter().copied().find(|&z| z > now).unwrap_or(now),
+            _ => ZOOM_STEPS.iter().copied().rev().find(|&z| z < now).unwrap_or(now),
+        };
+        if next != now {
+            self.engine.set_zoom(view, next)?;
+            self.dirty = true;
+        }
+        Ok(())
     }
 
     /// Loads what the address field holds, or marks it as not an address.

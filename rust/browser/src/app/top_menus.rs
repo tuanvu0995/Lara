@@ -21,6 +21,9 @@ enum Item {
     Reload,
     Back,
     Forward,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
     Separator,
 }
 
@@ -58,6 +61,10 @@ const MENUS: &[(&str, &[Line])] = &[
             ("-", "", Item::Separator),
             ("Back", "Alt+Left", Item::Back),
             ("Forward", "Alt+Right", Item::Forward),
+            ("-", "", Item::Separator),
+            ("Zoom in", "Ctrl+=", Item::ZoomIn),
+            ("Zoom out", "Ctrl+-", Item::ZoomOut),
+            ("Actual size", "Ctrl+0", Item::ActualSize),
         ],
     ),
 ];
@@ -76,6 +83,17 @@ impl<W: Window> App<W> {
             Item::Back => view.is_some_and(|view| view.can_go_back),
             Item::Forward => view.is_some_and(|view| view.can_go_forward),
             Item::Reload => view.is_some(),
+            Item::ZoomIn | Item::ZoomOut | Item::ActualSize => {
+                let Some(id) = self.view().filter(|_| view.is_some()) else {
+                    return false;
+                };
+                let zoom = self.engine.zoom(id);
+                match item {
+                    Item::ZoomIn => zoom < super::ZOOM_STEPS[super::ZOOM_STEPS.len() - 1],
+                    Item::ZoomOut => zoom > super::ZOOM_STEPS[0],
+                    _ => zoom != 100,
+                }
+            }
             _ => true,
         }
     }
@@ -125,6 +143,9 @@ impl<W: Window> App<W> {
             Item::OpenAddress => return self.edit_address(),
             Item::CloseTab => return self.close_tab(self.tabs.active_index()),
             Item::Separator => return Ok(()),
+            Item::ZoomIn => return self.zoom(1),
+            Item::ZoomOut => return self.zoom(-1),
+            Item::ActualSize => return self.zoom(0),
             Item::NewTab => Command::NewTab,
             Item::Downloads => Command::Downloads,
             Item::Settings => Command::Settings,

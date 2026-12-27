@@ -39,6 +39,8 @@ pub struct View {
     pub frame: Option<Surface>,
     /// The page's own icon, `wire::ICON_SIDE` squared pixels `0xAARRGGBB`.
     pub icon: Option<Vec<u32>>,
+    /// The page's size in percent; 0 until changed, meaning 100.
+    pub zoom: u32,
 }
 
 /// What was right-clicked in a page.
@@ -292,6 +294,18 @@ impl Engine {
     /// Tells pages the look (`prefers-color-scheme`).
     pub fn answer_folder(&mut self, download: u64, allowed: bool) -> Result<(), Error> {
         self.send(Command::Folder, 0, [download as i32, i32::from(allowed), 0, 0], "")
+    }
+
+    /// The view's zoom in percent (100 as the page was made).
+    pub fn zoom(&self, view: u64) -> u32 {
+        self.views.get(&view).map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
+    }
+
+    pub fn set_zoom(&mut self, view: u64, percent: u32) -> Result<(), Error> {
+        if let Some(entry) = self.views.get_mut(&view) {
+            entry.zoom = percent;
+        }
+        self.send(Command::Zoom, view, [percent as i32, 0, 0, 0], "")
     }
 
     pub fn leave_full_screen(&mut self, view: u64) -> Result<(), Error> {

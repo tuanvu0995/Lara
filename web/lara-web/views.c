@@ -542,6 +542,7 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
     case LARA_RELOAD:    webkit_web_view_reload(web); break;
     case LARA_STOP:      webkit_web_view_stop_loading(web); break;
+    case LARA_ZOOM: webkit_web_view_set_zoom_level(web, CLAMP(v[0], 25, 500) / 100.0); break;
     case LARA_UNFULLSCREEN:
         webkit_web_view_evaluate_javascript(web, "document.fullscreenElement && document.exitFullscreen()", -1, NULL,
                                             NULL, NULL, NULL, NULL);

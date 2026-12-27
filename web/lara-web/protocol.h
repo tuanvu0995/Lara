@@ -41,6 +41,7 @@ enum {
     LARA_THEME,       /* 1 dark, 0 light: what pages get as prefers-color-scheme */
     LARA_FOLDER,      /* download id, 1: it may go to the Downloads folder, 0: not (the answer to LARA_WHERE) */
     LARA_UNFULLSCREEN, /* the window left full screen: so does the page */
+    LARA_ZOOM,        /* percent: the page's size, 100 as made */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
