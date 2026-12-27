@@ -116,24 +116,102 @@ fn some(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// How the engine draws pages (docs/browser.md). Software drawing is the default and the fallback whenever the
+/// GPU permission, device, `meo-vulkan` package or EGL/Zink initialization is unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Graphics {
+    /// Mesa softpipe compositing with CPU Skia painting.
+    #[default]
+    Software,
+    /// Mesa Zink (OpenGL ES on Vulkan) compositing with CPU Skia painting.
+    GpuCompositor,
+    /// Mesa Zink compositing and GPU Skia painting.
+    GpuPaint,
+}
+
+#[cfg(feature = "senos")]
+const VULKAN_LIB: &str = "/data/apps/meo-vulkan/lib";
+#[cfg(feature = "senos")]
+const VULKAN_LOADER: &str = "/data/apps/meo-vulkan/lib/libvulkan.so.1";
+#[cfg(feature = "senos")]
+const VULKAN_DRM: &str = "/data/apps/meo-vulkan/lib/libdrm.so.2";
+#[cfg(feature = "senos")]
+const LARA_DRM_BRIDGE: &str = "/data/apps/lara/lib/liblara-drm-bridge.so";
+#[cfg(all(feature = "senos", target_arch = "x86_64"))]
+const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/intel_icd.json";
+#[cfg(all(feature = "senos", not(target_arch = "x86_64")))]
+const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/virtio_icd.json";
+
+/// Checks whether the process can open `/dev/gpu0` and read `meo-vulkan`'s Vulkan loader, ICD and libdrm shim
+/// before starting `lara-web`. Fails closed so missing permission or device falls back to softpipe.
+#[cfg(feature = "senos")]
+fn gpu_device_available() -> bool {
+    use std::path::Path;
+    if !Path::new(VULKAN_LOADER).is_file()
+        || !Path::new(VULKAN_DRM).is_file()
+        || !Path::new(VULKAN_ICD).is_file()
+    {
+        return false;
+    }
+    // SAFETY: Static NUL-terminated path; closes the descriptor immediately on success.
+    let fd = unsafe { libc::open(c"/dev/gpu0".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return false;
+    }
+    // SAFETY: `fd` was just opened by us.
+    unsafe { libc::close(fd) };
+    true
+}
+
 impl Engine {
     /// Starts the program at `path` as the engine.
-    pub fn start(path: &str) -> Result<Self, Error> {
+    pub fn start(path: &str, graphics: Graphics) -> Result<Self, Error> {
         let (socket, theirs) = Socket::pair()?;
         // SenOS: WebKit's own sandbox cannot run there. The JIT stays on: the package declares `jit`, and the system
         // gives the engine's processes writable and executable memory (docs/browser.md).
         // The engine is the library package `webkit` (tools/lara-webkit.sh), whose libraries the loader finds only
-        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit"). Skia paints the
-        // page tiles on the CPU: with our Mesa this scrolls 2.5 times as fast for the same memory ("Memory and start").
-        let libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
-        let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
-            &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("LD_LIBRARY_PATH", libs),
-              ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe"),
-              ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")]
+        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit").
+        // Software drawing (softpipe + CPU Skia) stays the default and fallback: GPU drawing via Zink is used only
+        // when requested AND `/dev/gpu0` plus `meo-vulkan` are reachable (lara-web then verifies EGL/Zink before
+        // spawning the web process).
+        let base_libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
+        #[cfg(feature = "senos")]
+        let gpu_libs = format!("{base_libs}:{VULKAN_LIB}");
+        #[cfg(feature = "senos")]
+        let preload = if std::path::Path::new(LARA_DRM_BRIDGE).is_file() {
+            format!("{VULKAN_DRM}:{LARA_DRM_BRIDGE}")
         } else {
-            &[]
+            VULKAN_DRM.to_owned()
         };
-        let child = spawn::spawn(path, &theirs, ENGINE_FD, changes)
+        #[cfg(feature = "senos")]
+        let use_gpu = graphics != Graphics::Software && gpu_device_available();
+        #[cfg(not(feature = "senos"))]
+        let _ = (base_libs, graphics);
+
+        let mut env_entries: Vec<(&str, &str)> = Vec::new();
+        #[cfg(feature = "senos")]
+        {
+            env_entries.push(("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"));
+            env_entries.push(("GIGACAGE_ENABLED", "0"));
+            if use_gpu {
+                // `meo-vulkan/lib` comes after `webkit/lib` so libc matches webkit's dynamic linker, while
+                // `libvulkan.so.1` resolves from `meo-vulkan`. Preloading `meo-vulkan`'s `libdrm.so.2` makes
+                // both Mesa EGL/Zink and the Venus/ANV ICD use MeoOS's DRM shim instead of Debian's libdrm.
+                env_entries.push(("LD_LIBRARY_PATH", &gpu_libs));
+                env_entries.push(("LD_PRELOAD", &preload));
+                env_entries.push(("VK_DRIVER_FILES", VULKAN_ICD));
+                env_entries.push(("MESA_LOADER_DRIVER_OVERRIDE", "zink"));
+                env_entries.push(("LARA_GPU_REQUESTED", "1"));
+                if graphics == Graphics::GpuCompositor {
+                    env_entries.push(("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1"));
+                }
+            } else {
+                env_entries.push(("LD_LIBRARY_PATH", base_libs));
+                env_entries.push(("GALLIUM_DRIVER", "softpipe"));
+                env_entries.push(("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1"));
+            }
+        }
+        let child = spawn::spawn(path, &theirs, ENGINE_FD, &env_entries)
             .map_err(|error| format!("cannot run {path}: {error}"))?;
         Ok(Self {
             running: Some(Running { socket, _child: child }),

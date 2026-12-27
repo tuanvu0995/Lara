@@ -1,7 +1,9 @@
 /* lara-web: the engine of Lara (docs/browser.md). lara starts it with a socket on descriptor 3; it ends when the
  * socket closes. */
+#include <dlfcn.h>
 #include <errno.h>
 #include <glib-unix.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -111,6 +113,74 @@ static void use_library_package(const char *cache)
     g_setenv("WPE_SHELL_MEDIA_DISK_CACHE_PATH", media, FALSE);
 }
 
+/* When GPU rendering was requested (LARA_GPU_REQUESTED=1), verify surfaceless EGL + Zink before WebKit spawns
+ * WPEWebProcess. Any failure (missing device/permission, Vulkan driver failure, or silent fallback to softpipe)
+ * switches the inherited environment back to softpipe + CPU Skia so a page never comes up blank. */
+static void probe_zink_or_fallback(void)
+{
+    if (!g_getenv("LARA_GPU_REQUESTED")) return;
+
+    const char *reason = NULL;
+    void *egl = dlopen("libEGL.so.1", RTLD_LAZY);
+    void *gles = dlopen("libGLESv2.so.2", RTLD_LAZY);
+    typedef void *(*get_platform_display_fn)(unsigned int, void *, const intptr_t *);
+    typedef unsigned int (*init_fn)(void *, int *, int *);
+    typedef unsigned int (*bind_api_fn)(unsigned int);
+    typedef void *(*create_ctx_fn)(void *, void *, void *, const int *);
+    typedef unsigned int (*make_current_fn)(void *, void *, void *, void *);
+    typedef unsigned int (*destroy_ctx_fn)(void *, void *);
+    typedef unsigned int (*terminate_fn)(void *);
+    typedef const unsigned char *(*get_string_fn)(unsigned int);
+
+    void *display = NULL, *ctx = NULL;
+    get_platform_display_fn p_get_disp = egl ? (get_platform_display_fn)dlsym(egl, "eglGetPlatformDisplay") : NULL;
+    init_fn p_init = egl ? (init_fn)dlsym(egl, "eglInitialize") : NULL;
+    bind_api_fn p_bind = egl ? (bind_api_fn)dlsym(egl, "eglBindAPI") : NULL;
+    create_ctx_fn p_create = egl ? (create_ctx_fn)dlsym(egl, "eglCreateContext") : NULL;
+    make_current_fn p_current = egl ? (make_current_fn)dlsym(egl, "eglMakeCurrent") : NULL;
+    destroy_ctx_fn p_destroy = egl ? (destroy_ctx_fn)dlsym(egl, "eglDestroyContext") : NULL;
+    terminate_fn p_term = egl ? (terminate_fn)dlsym(egl, "eglTerminate") : NULL;
+    get_string_fn p_str = gles ? (get_string_fn)dlsym(gles, "glGetString") : NULL;
+
+    if (!p_get_disp || !p_init || !p_bind || !p_create || !p_current || !p_destroy || !p_term || !p_str) {
+        reason = "missing EGL/GLES2 symbols";
+        goto done;
+    }
+    /* EGL_PLATFORM_SURFACELESS_MESA = 0x31DD, EGL_OPENGL_ES_API = 0x30A0,
+     * EGL_CONTEXT_CLIENT_VERSION = 0x3098, EGL_NONE = 0x3038, GL_RENDERER = 0x1F01 */
+    display = p_get_disp(0x31DD, NULL, NULL);
+    if (!display) { reason = "eglGetPlatformDisplay failed"; goto done; }
+    if (!p_init(display, NULL, NULL)) { reason = "eglInitialize failed"; display = NULL; goto done; }
+    if (!p_bind(0x30A0)) { reason = "eglBindAPI failed"; goto done; }
+    const int attrs[] = { 0x3098, 2, 0x3038 };
+    ctx = p_create(display, NULL, NULL, attrs);
+    if (!ctx) { reason = "eglCreateContext failed"; goto done; }
+    if (!p_current(display, NULL, NULL, ctx)) { reason = "eglMakeCurrent failed"; goto done; }
+    const char *renderer = (const char *)p_str(0x1F01);
+    if (!renderer || !strstr(renderer, "zink")) {
+        reason = renderer ? renderer : "GL_RENDERER is null";
+        goto done;
+    }
+    g_printerr("lara-web: GPU renderer ready: %s\n", renderer);
+
+done:
+    if (display && p_current) p_current(display, NULL, NULL, NULL);
+    if (display && ctx && p_destroy) p_destroy(display, ctx);
+    if (display && p_term) p_term(display);
+    if (gles) dlclose(gles);
+    if (egl) dlclose(egl);
+
+    if (reason) {
+        g_printerr("lara-web: Zink unavailable (%s); falling back to softpipe + CPU painting\n", reason);
+        unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+        unsetenv("VK_DRIVER_FILES");
+        unsetenv("LD_PRELOAD");
+        unsetenv("LARA_GPU_REQUESTED");
+        setenv("GALLIUM_DRIVER", "softpipe", 1);
+        setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 1);
+    }
+}
+
 int main(void)
 {
     g_set_prgname("lara-web");
@@ -122,6 +192,7 @@ int main(void)
     g_mkdir_with_parents(cache, 0700);
     use_library_package(cache);
     scan_without_fork();
+    probe_zink_or_fallback();
 
     g_autoptr(WPEDisplay) display = lara_display_new();
     g_autoptr(GError) error = NULL;

@@ -33,8 +33,10 @@ type Error = Box<dyn std::error::Error>;
 static MANIFEST: [u32; 9] = [5, 16, 1, C3OS, 0, 1 | 16 << 16, REQUESTS, 0, 0];
 #[cfg(feature = "senos")]
 const C3OS: u32 = u32::from_le_bytes(*b"c3os");
-#[cfg(feature = "senos")]
+#[cfg(all(feature = "senos", not(feature = "gpu")))]
 const REQUESTS: u32 = 1 | 1 << 2 | 1 << 3 | 1 << 12 | 1 << 13;
+#[cfg(all(feature = "senos", feature = "gpu"))]
+const REQUESTS: u32 = 1 | 1 << 2 | 1 << 3 | 1 << 12 | 1 << 13 | 1 << 20;
 
 const DEFAULT_ENGINE: &str = "/data/apps/lara/libexec/lara-web";
 /// The content of the design's 720x460 window: the window system draws a title bar of 26 px above it and a
@@ -42,8 +44,9 @@ const DEFAULT_ENGINE: &str = "/data/apps/lara/libexec/lara-web";
 const DEFAULT_SIZE: (i32, i32) = (718, 433);
 /// The engine runs on SenOS too (its https pages since 26/12): `--no-engine` leaves it out.
 const HAS_ENGINE: bool = true;
-const USAGE: &str = "usage: lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [ADDRESS...]
-environment: LARA_WEB (path of the engine, lara-web)";
+const USAGE: &str =
+    "usage: lara [--light | --dark] [--size WIDTHxHEIGHT] [--no-engine] [--gpu | --gpu-paint] [ADDRESS...]
+environment: LARA_WEB (path of the engine, lara-web), LARA_GPU (compositor | paint)";
 
 fn parse_size(text: &str) -> Option<(i32, i32)> {
     let (width, height) = text.split_once('x')?;
@@ -64,6 +67,11 @@ fn run() -> Result<(), Error> {
     let mut addresses = Vec::new();
     // Naming the engine asks for the engine, also where none runs yet: how it is brought up (docs/browser.md).
     let mut engine = HAS_ENGINE || std::env::var_os("LARA_WEB").is_some();
+    let mut graphics = match std::env::var("LARA_GPU").as_deref() {
+        Ok("compositor") => engine::Graphics::GpuCompositor,
+        Ok("paint") => engine::Graphics::GpuPaint,
+        _ => engine::Graphics::Software,
+    };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -71,6 +79,8 @@ fn run() -> Result<(), Error> {
             "--dark" => (theme, follows_system) = (&theme::DARK, false),
             "--size" => size = arguments.next().and_then(|size| parse_size(&size)).ok_or(USAGE)?,
             "--no-engine" => engine = false,
+            "--gpu" => graphics = engine::Graphics::GpuCompositor,
+            "--gpu-paint" => graphics = engine::Graphics::GpuPaint,
             option if option.starts_with('-') => return Err(USAGE.into()),
             _ => addresses.push(argument),
         }
@@ -82,7 +92,7 @@ fn run() -> Result<(), Error> {
     let mut window = SystemWindow::open("Browser", size.0, size.1)?;
     let network = !engine || window.may_use_network();
     let engine = if engine {
-        engine::Engine::start(&path)?
+        engine::Engine::start(&path, graphics)?
     } else {
         engine::Engine::absent()
     };

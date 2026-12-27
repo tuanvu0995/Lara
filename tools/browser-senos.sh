@@ -28,6 +28,8 @@ else
 fi
 export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%?}"
 mkdir -p "$out"
-CARGO_TARGET_DIR="$(cd "$out" && pwd)" nice cargo build -j2 --release --features senos --target $target \
+features=senos
+[ "${GPU:-}" = 1 ] && features=senos,gpu
+CARGO_TARGET_DIR="$(cd "$out" && pwd)" nice cargo build -j2 --release --features "$features" --target $target \
     --manifest-path "$root/rust/browser/Cargo.toml"
 ls -l "$out/$target/release/lara"

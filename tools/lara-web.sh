@@ -19,4 +19,7 @@ done
 [ "${2:-}" = --compile-only ] && { echo "compiled, not linked: $out"; exit 0; }
 # shellcheck disable=SC2046,SC2086
 ${CC:-cc} -o "$out/lara-web" $objects ${LARA_LIBS:-$(pkg-config --libs $packages)}
-ls -l "$out/lara-web"
+# The libdrm functions that meo-vulkan's libdrm.so.2 does not have yet, for GPU drawing (docs/browser.md).
+${CC:-cc} -std=gnu11 -O2 -Wall -Wextra -Werror -fPIC -shared -o "$out/liblara-drm-bridge.so" \
+    "$root/web/lara-web/drm-bridge.c"
+ls -l "$out/lara-web" "$out/liblara-drm-bridge.so"

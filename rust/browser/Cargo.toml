@@ -13,6 +13,9 @@ libc = "0.2.192"
 [features]
 # The window is a SenOS window instead of an X11 one, and there is no engine (docs/browser.md).
 senos = []
+# Opt-in VM test feature: adds bit 20 (SBX_GPU) to the MeoOS manifest. Off by default until GPU access for the
+# web process is approved.
+gpu = []
 
 [profile.release]
 strip = true

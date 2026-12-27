@@ -25,6 +25,10 @@ CONF
 python3 "$c3pkg" build --key "$key" --conf "$work/webkit.conf" --files "$tree" --arch "$arch" -o "$out/webkit.c3pkg"
 mkdir -p "$work/lara/libexec"
 cp "$web" "$work/lara/libexec/lara-web"
+if [ -f "$(dirname "$web")/liblara-drm-bridge.so" ]; then
+    mkdir -p "$work/lara/lib"
+    cp "$(dirname "$web")/liblara-drm-bridge.so" "$work/lara/lib/liblara-drm-bridge.so"
+fi
 cp "$(dirname "$0")/../rust/browser/lara.txt" "$work/icon.txt"
 cat > "$work/lara.conf" <<CONF
 id = lara

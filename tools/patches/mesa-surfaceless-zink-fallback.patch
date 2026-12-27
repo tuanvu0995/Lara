@@ -1,0 +1,21 @@
+egl/surfaceless: fall back to non-DRM Zink when DRM Zink probe fails
+
+surfaceless_probe_device_sw() already selects "zink" when disp->Options.Zink is set, which creates a
+non-DRM Zink screen (zink_create_screen) without requiring VK_KHR_external_memory_fd / PRIME. However,
+dri2_initialize_surfaceless() only called surfaceless_probe_device_sw() when disp->Options.ForceSoftware
+was set, causing MESA_LOADER_DRIVER_OVERRIDE=zink on Vulkan drivers without external_memory_fd (such as
+Venus on MeoOS) to fail DRM probing and fall back directly to softpipe. Allow the non-DRM fallback when
+disp->Options.Zink is set; if Zink still fails, eglInitialize() retries with ForceSoftware = true and
+Zink = false (softpipe).
+
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -389,7 +389,7 @@
+     */
+    driver_loaded = surfaceless_probe_device(disp, disp->Options.ForceSoftware,
+                                             disp->Options.Zink);
+-   if (!driver_loaded && disp->Options.ForceSoftware) {
++   if (!driver_loaded && (disp->Options.ForceSoftware || disp->Options.Zink)) {
+       _eglLog(_EGL_DEBUG, "Falling back to surfaceless swrast without DRM.");
+       driver_loaded = surfaceless_probe_device_sw(disp);
+    }
