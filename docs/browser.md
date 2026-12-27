@@ -648,9 +648,10 @@ refused, or a GPU that fails or hangs while a page is open. For now only in a VM
 - `lara --gpu` (compositing on Zink, Skia still on the CPU) or `lara --gpu-paint` (both on the GPU), or
   `LARA_GPU=compositor|paint`.
 - The window asks for Zink only when `/dev/gpu0` opens and `meo-vulkan`'s loader, ICD and `libdrm.so.2` are there.
-  `lara-web` then makes a surfaceless EGL context before WebKit starts the web process and checks that
-  `GL_RENDERER` names zink; if anything fails it switches the environment back to softpipe and CPU painting (and takes
-  `meo-vulkan` out of `LD_LIBRARY_PATH`), so a page is never blank.
+  `lara-web` then starts itself once more as `lara-web --check-gpu`, before WebKit starts the web process: that makes a
+  surfaceless EGL context, checks that `GL_RENDERER` names zink, fills a small picture and reads it back. If it
+  fails, crashes or takes longer than 5 s it is killed, and `lara-web` switches the environment back to softpipe and
+  CPU painting (and takes `meo-vulkan` out of `LD_LIBRARY_PATH`), so a GPU that hangs never keeps Lara from opening.
 - When a web process dies while the GPU is in use (a lost device, or one that hangs: MeoOS stops the process within
   about 4-8 s), the tab shows "This page stopped" and `lara-web` switches the same way, so the reload and every
   later tab draw in software. Once switched it stays so until Lara is restarted.
