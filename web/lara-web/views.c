@@ -6,6 +6,7 @@
 struct view {
     uint32_t id;
     WebKitWebView *web;
+    gboolean finding;       /* the find controller's signals are connected */
 };
 
 struct download {
@@ -348,6 +349,44 @@ static void key(WPEView *view, const int32_t *value)
                                          keyval));
 }
 
+/* ---- find in page ---- */
+
+static void on_counted(WebKitFindController *finder, guint count, struct view *view)
+{
+    (void)finder;
+    lara_send(LARA_FOUND, view->id, (int)MIN(count, G_MAXINT), 0, 0, 0, NULL, -1);
+}
+
+static void on_not_found(WebKitFindController *finder, struct view *view)
+{
+    (void)finder;
+    lara_send(LARA_FOUND, view->id, 0, 0, 0, 0, NULL, -1);
+}
+
+static void find(struct view *view, int what, const char *text)
+{
+    WebKitFindController *finder = webkit_web_view_get_find_controller(view->web);
+    if (!view->finding) {
+        view->finding = TRUE;
+        g_signal_connect(finder, "counted-matches", G_CALLBACK(on_counted), view);
+        g_signal_connect(finder, "failed-to-find-text", G_CALLBACK(on_not_found), view);
+    }
+    const guint32 options = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+    switch (what) {
+    case LARA_FIND_TEXT:
+        if (!text || !*text) {
+            webkit_find_controller_search_finish(finder);
+            break;
+        }
+        webkit_find_controller_search(finder, text, options, G_MAXUINT);
+        webkit_find_controller_count_matches(finder, text, options, G_MAXUINT);
+        break;
+    case LARA_FIND_NEXT:     webkit_find_controller_search_next(finder); break;
+    case LARA_FIND_PREVIOUS: webkit_find_controller_search_previous(finder); break;
+    default:                 webkit_find_controller_search_finish(finder); break;
+    }
+}
+
 /* ---- downloads ---- */
 
 static void send_download(struct download *d, int status, const char *error)
@@ -542,6 +581,7 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
     case LARA_RELOAD:    webkit_web_view_reload(web); break;
     case LARA_STOP:      webkit_web_view_stop_loading(web); break;
+    case LARA_FIND:      find(view, v[0], text); break;
     case LARA_ZOOM: webkit_web_view_set_zoom_level(web, CLAMP(v[0], 25, 500) / 100.0); break;
     case LARA_UNFULLSCREEN:
         webkit_web_view_evaluate_javascript(web, "document.fullscreenElement && document.exitFullscreen()", -1, NULL,

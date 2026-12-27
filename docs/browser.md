@@ -60,6 +60,7 @@ neither side waits for the other.
 | `FRAME_DONE` | the last picture is on screen: the next may be written |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
 | `ZOOM` | the page's size in percent |
+| `FIND` | find a text, the next or previous match, or stop |
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
@@ -76,6 +77,7 @@ neither side waits for the other.
 | `COPIED` | the page put text on the clipboard |
 | `DOWNLOAD` | a download's state |
 | `ICON` | the page's icon, 12x12 pixels for its tab, or none |
+| `FOUND` | how many times the text of `FIND` is in the page |
 | `FULLSCREEN` | the page entered (1) or left (0) full screen |
 | `WHERE` | a download waits: may it go to the Downloads folder (lara asks the user's permission) |
 
@@ -430,7 +432,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
   Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
 - **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
-  tab), Edit (Cut, Copy, Paste, Select all) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
+  tab), Edit (Cut, Copy, Paste, Select all, Find) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
   is nowhere to go; the system adds its own items (Close window, Quit, the Window and Help menus).
 - **Full screen** of a page (a video's button, `requestFullscreen`): the window goes full screen
   (`win_set_fullscreen`, allowed right after the click) and the page alone fills it, without tabs or toolbar. Esc, the
@@ -469,6 +471,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 | Ctrl+R, F5 | reload or stop |
 | Ctrl+J | the downloads list |
 | Alt+Left, Alt+Right | back, forward |
+| Ctrl+F | find in the page: a box at the top right, found as typed, the count beside it; Enter next, Shift+Enter previous, Escape closes (`app/find.rs`) |
 | Ctrl+=, Ctrl+-, Ctrl+0 | zoom the tab's page in, out, back to 100% (50% to 300%) |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 

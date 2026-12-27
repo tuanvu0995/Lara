@@ -42,6 +42,7 @@ enum {
     LARA_FOLDER,      /* download id, 1: it may go to the Downloads folder, 0: not (the answer to LARA_WHERE) */
     LARA_UNFULLSCREEN, /* the window left full screen: so does the page */
     LARA_ZOOM,        /* percent: the page's size, 100 as made */
+    LARA_FIND,        /* LARA_FIND_*; text: what to find (LARA_FIND_TEXT) */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -71,9 +72,12 @@ enum {
                        * byte order, rows top first), or empty for none; sent when the page's icons change */
     LARA_WHERE,       /* download id: may it go to the Downloads folder? lara asks the user's permission once */
     LARA_FULLSCREEN,  /* 1: the page shows something full screen (a video), 0: no longer */
+    LARA_FOUND,       /* how many times the text of LARA_FIND is in the page (0: none) */
 };
 
 #define LARA_ICON_SIDE 12
+
+enum { LARA_FIND_TEXT, LARA_FIND_NEXT, LARA_FIND_PREVIOUS, LARA_FIND_STOP };
 
 enum { LARA_UNDER_LINK = 1, LARA_UNDER_PICTURE = 2, LARA_UNDER_SELECTION = 4, LARA_UNDER_FIELD = 8 };
 enum { LARA_DOWNLOAD_RUNNING, LARA_DOWNLOAD_DONE, LARA_DOWNLOAD_STOPPED, LARA_DOWNLOAD_FAILED };

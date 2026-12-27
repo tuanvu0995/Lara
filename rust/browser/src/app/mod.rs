@@ -22,6 +22,7 @@ const ZOOM_STEPS: [u32; 12] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250
 
 mod clipboard;
 mod downloads;
+mod find;
 mod menus;
 mod settings;
 mod title_bar;
@@ -61,6 +62,8 @@ pub struct App<W: Window> {
     canvas: Vec<u32>,
     /// The address bar while it has the keyboard.
     editing: Option<LineEdit>,
+    /// The find box's text while it is open.
+    finding: Option<LineEdit>,
     invalid_address: bool,
     hover: Target,
     /// The button held since a press on the page, so that a drag stays with the page.
@@ -117,6 +120,7 @@ impl<W: Window> App<W> {
             },
             canvas: Vec::new(),
             editing: None,
+            finding: None,
             invalid_address: false,
             hover: Target::Nothing,
             held: None,
@@ -269,6 +273,7 @@ impl<W: Window> App<W> {
         };
         self.close_popups();
         if previous != Some(view) {
+            self.close_find(previous)?;
             if let Some(previous) = previous.filter(|&id| self.engine.view(id).is_some()) {
                 self.engine.hide(previous)?;
             }
@@ -674,6 +679,12 @@ impl<W: Window> App<W> {
         if pressed && self.shortcut(key, modifiers)? {
             return Ok(());
         }
+        if self.finding.is_some() && self.editing.is_none() {
+            if pressed {
+                self.find_key(key, modifiers)?;
+            }
+            return Ok(());
+        }
         if self.editing.is_some() {
             if pressed {
                 self.edit_key(key, modifiers)?;
@@ -720,6 +731,7 @@ impl<W: Window> App<W> {
             Key::Char('l' | 'L') if ctrl => self.edit_address()?,
             Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
             Key::Char('j' | 'J') if ctrl => self.toggle_downloads(),
+            Key::Char('f' | 'F') if ctrl => self.open_find(),
             Key::Function(5) => self.reload_or_stop()?,
             Key::Tab if ctrl => self.select(|tabs| tabs.cycle(if shift { -1 } else { 1 }))?,
             Key::Left if alt => self.go(-1)?,
@@ -950,7 +962,10 @@ impl<W: Window> App<W> {
         if self.page_full_screen.is_none() {
             chrome.draw_bars(&mut painter);
             chrome.draw_over_page(&mut painter, cover, progress, link);
-            self.draw_title_bar(&mut painter, &labels);
+            if cover == PageCover::None {
+            self.draw_find(&mut painter);
+        }
+        self.draw_title_bar(&mut painter, &labels);
         }
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);

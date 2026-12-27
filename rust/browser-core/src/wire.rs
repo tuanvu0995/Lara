@@ -36,6 +36,7 @@ pub enum Command {
     Folder,
     Unfullscreen,
     Zoom,
+    Find,
 }
 
 /// Numbers of what the engine sends.
@@ -61,6 +62,8 @@ pub mod report {
     pub const WHERE: u32 = 117;
     /// value[0] = 1: the page shows something full screen, 0: no longer.
     pub const FULLSCREEN: u32 = 118;
+    /// value[0] = how many times the text of `Command::Find` is in the page.
+    pub const FOUND: u32 = 119;
 }
 
 /// The side of a page's icon (`report::ICON`).

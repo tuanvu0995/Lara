@@ -41,6 +41,8 @@ pub struct View {
     pub icon: Option<Vec<u32>>,
     /// The page's size in percent; 0 until changed, meaning 100.
     pub zoom: u32,
+    /// How many times the text being found is in the page; `None` until the page has answered.
+    pub found: Option<u32>,
 }
 
 /// What was right-clicked in a page.
@@ -49,6 +51,15 @@ pub struct Clicked {
     pub picture: Option<String>,
     pub selection: bool,
     pub field: bool,
+}
+
+/// What `Engine::find` does (`LARA_FIND_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Find {
+    Text,
+    Next,
+    Previous,
+    Stop,
 }
 
 /// What the application has to act on; everything else is only state to draw.
@@ -301,6 +312,16 @@ impl Engine {
         self.views.get(&view).map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
     }
 
+    /// Finds `text` in the page (`Find::Text`), moves to the next or previous match, or stops.
+    pub fn find(&mut self, view: u64, what: Find, text: &str) -> Result<(), Error> {
+        if what == Find::Text
+            && let Some(entry) = self.views.get_mut(&view)
+        {
+            entry.found = None;
+        }
+        self.send(Command::Find, view, [what as i32, 0, 0, 0], text)
+    }
+
     pub fn set_zoom(&mut self, view: u64, percent: u32) -> Result<(), Error> {
         if let Some(entry) = self.views.get_mut(&view) {
             entry.zoom = percent;
@@ -341,6 +362,12 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
         report::CLOSED => events.push(EngineEvent::Closed(id)),
         report::COPIED => events.push(EngineEvent::SetClipboard(text)),
         report::WHERE => events.push(EngineEvent::AskFolder(first as u64)),
+        report::FOUND => {
+            if let Some(view) = views.get_mut(&id) {
+                view.found = Some(first.max(0) as u32);
+            }
+            events.push(EngineEvent::Changed(id));
+        }
         report::FULLSCREEN => events.push(EngineEvent::FullScreen(id, first != 0)),
         report::DOWNLOAD => {
             let (name, error) = text.split_once('\n').unwrap_or((&text, ""));

@@ -18,6 +18,7 @@ enum Item {
     Copy,
     Paste,
     SelectAll,
+    Find,
     Reload,
     Back,
     Forward,
@@ -52,6 +53,8 @@ const MENUS: &[(&str, &[Line])] = &[
             ("Paste", "Ctrl+V", Item::Paste),
             ("-", "", Item::Separator),
             ("Select all", "Ctrl+A", Item::SelectAll),
+            ("-", "", Item::Separator),
+            ("Find", "Ctrl+F", Item::Find),
         ],
     ),
     (
@@ -82,7 +85,7 @@ impl<W: Window> App<W> {
         match item {
             Item::Back => view.is_some_and(|view| view.can_go_back),
             Item::Forward => view.is_some_and(|view| view.can_go_forward),
-            Item::Reload => view.is_some(),
+            Item::Reload | Item::Find => view.is_some(),
             Item::ZoomIn | Item::ZoomOut | Item::ActualSize => {
                 let Some(id) = self.view().filter(|_| view.is_some()) else {
                     return false;
@@ -143,6 +146,10 @@ impl<W: Window> App<W> {
             Item::OpenAddress => return self.edit_address(),
             Item::CloseTab => return self.close_tab(self.tabs.active_index()),
             Item::Separator => return Ok(()),
+            Item::Find => {
+                self.open_find();
+                return Ok(());
+            }
             Item::ZoomIn => return self.zoom(1),
             Item::ZoomOut => return self.zoom(-1),
             Item::ActualSize => return self.zoom(0),
