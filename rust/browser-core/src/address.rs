@@ -147,6 +147,38 @@ pub fn host_name(url: &str) -> &str {
     }
 }
 
+/// The path of a `file://` address on this machine, with `%XX` decoded; None for any other address, for a file on
+/// another host, or for a path that does not decode to UTF-8.
+pub fn file_path(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let path = rest.split(['?', '#']).next().unwrap_or("");
+    if !path.starts_with('/') {
+        return None;
+    }
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (
+            bytes[i],
+            bytes.get(i + 1).copied().and_then(hex),
+            bytes.get(i + 2).copied().and_then(hex),
+        ) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                i += 3;
+            }
+            (byte, ..) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 /// `url` without the `https://` or `http://` that the browser does not show.
 pub fn without_scheme(url: &str) -> &str {
     url.strip_prefix("https://")
@@ -182,7 +214,19 @@ pub fn show(url: &str, failure: Option<Failure>) -> Shown<'_> {
 
 #[cfg(test)]
 mod show_tests {
-    use super::{Failure, Security, Shown, host_name, show};
+    use super::{Failure, Security, Shown, file_path, host_name, show};
+
+    #[test]
+    fn file_addresses_give_their_path() {
+        assert_eq!(
+            file_path("file:///home/tester/a%20b.html#top").as_deref(),
+            Some("/home/tester/a b.html")
+        );
+        assert_eq!(file_path("file://localhost/tmp/x").as_deref(), Some("/tmp/x"));
+        assert_eq!(file_path("file://other/tmp/x"), None);
+        assert_eq!(file_path("https://example.org/"), None);
+        assert_eq!(file_path("file:///bad%ff"), None);
+    }
 
     #[test]
     fn finds_the_host_name() {

@@ -339,6 +339,10 @@ impl<W: Window> App<W> {
         tab.failed = None;
         tab.load_started = Some(Instant::now());
         let view = tab.view;
+        if address::file_path(url).is_some_and(|path| in_downloads(&path)) {
+            // A page saved in Downloads: the system asks the user once, as for a download.
+            self.window.may_use_downloads();
+        }
         self.leave_address()?;
         self.engine.load(view, url)
     }
@@ -900,6 +904,17 @@ impl<W: Window> App<W> {
         if tab.failed.as_ref().is_some_and(|(url, _)| *url == state.url) {
             return;
         }
+        if let Some(path) = address::file_path(&state.url) {
+            // No network to look at: the file is missing, or the system keeps it from Lara (and from its engine,
+            // which runs as the same app).
+            let reason = match std::fs::metadata(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Reason::NoFile,
+                _ => Reason::FileNotAllowed,
+            };
+            tab.failed = Some((state.url.clone(), Some(reason)));
+            self.dirty = true;
+            return;
+        }
         if !self.network {
             // Nothing to look for: without the permission no page can load.
             tab.failed = Some((state.url.clone(), Some(Reason::NoPermission)));
@@ -1129,4 +1144,11 @@ fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     let right = (a[0] + a[2]).max(b[0] + b[2]);
     let bottom = (a[1] + a[3]).max(b[1] + b[3]);
     [x, y, right - x, bottom - y]
+}
+
+/// Whether `path` is inside the user's Downloads folder.
+fn in_downloads(path: &str) -> bool {
+    std::env::var_os("HOME").is_some_and(|home| {
+        std::path::Path::new(path).starts_with(std::path::Path::new(&home).join("Downloads"))
+    })
 }

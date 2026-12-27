@@ -285,8 +285,8 @@ as the app that starts them.
 **Measured** (2026-12-26, headless step 6, MeoOS `517f162a`, both architectures): `webkit.c3pkg` 575 MB (ARM64)
 and 592 MB (x86-64), 1170 files; installs with `lara`; HTTPS with the system's PEM roots; cookies, local storage and
 IndexedDB kept across a restart. x86-64 with the downloaded codecs: an MP4 of H.264 and AAC plays (53 frames in 2 s,
-none dropped; AAC decoded by Web Audio); without them the video fails with error 4. A `file://` page loads but does
-not draw (**open**).
+none dropped; AAC decoded by Web Audio); without them the video fails with error 4. A `file://` page draws when
+Lara may read it (below, "Files on this machine"; the earlier "loads but does not draw" was the sandbox).
 
 Turning features off barely shrinks the library. Next: Mesa without LLVM for both architectures (about 160 MiB
 less), then perhaps `-Os` and `--gc-sections` (**untried**).
@@ -544,6 +544,15 @@ address (`ipc_types.rs`).
 browser and asks for the text when it pastes. A script that reads the clipboard by itself is refused. A text
 larger than one X request takes (some hundred kilobytes) is cut when it is offered to other programs, and one
 that its owner sends in pieces (INCR) is not taken. The middle-button selection is not supported.
+
+## Files on this machine
+
+A `file://` page is read by the web process, which runs as Lara, so the system's rules for Lara decide
+(MeoOS docs/sandbox-design.md, paths): its own folder `<home>/.appdata/lara` always, `Downloads` after the user
+allows it, anything else only with "All files", which Lara does not ask for. Before opening an address in
+`<home>/Downloads` the window asks for that folder, the same question as for a download. A page that cannot be read
+shows "Can't read this file"; "File not found" only when the system says the file is missing, as it hides files
+Lara may not see. Tested on ARM64 QEMU 27 December: Downloads asked, allowed, drawn; `<home>/plain.html` refused.
 
 ## Design notes
 

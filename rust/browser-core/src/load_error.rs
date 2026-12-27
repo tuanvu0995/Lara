@@ -25,6 +25,8 @@ pub enum Reason {
     NotFound,
     NoNetwork,
     NoAnswer { slow: bool },
+    NoFile,
+    FileNotAllowed,
 }
 
 /// Whether `host` is this machine, which needs neither a network nor a resolver.
@@ -64,6 +66,9 @@ pub fn message(reason: Option<Reason>, host: &str) -> (&'static str, String) {
         Some(Reason::NoNetwork) => ("No network", "Check the connection".to_owned()),
         Some(Reason::NoAnswer { slow: true }) => ("No answer", format!("{host} took too long")),
         Some(Reason::NoAnswer { slow: false }) => ("No answer", format!("No answer from {host}")),
+        // A `file://` page: no file at that path, or one the system does not let Lara read.
+        Some(Reason::NoFile) => ("File not found", "No file at this address".to_owned()),
+        Some(Reason::FileNotAllowed) => ("Can't read this file", "Lara may not open this folder".to_owned()),
     }
 }
 
