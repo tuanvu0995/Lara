@@ -61,5 +61,11 @@ python3 "$tools/usr/bin/meson" setup "$work/build" "$work/mesa-$version" --cross
     > "$work/setup.log" 2>&1 || { tail -30 "$work/setup.log"; exit 1; }
 "$tools/usr/bin/ninja" -C "$work/build" -j "${JOBS:-4}" > "$work/ninja.log" 2>&1 || { grep -m8 -A3 -E "error|FAILED" "$work/ninja.log"; exit 1; }
 DESTDIR=$out python3 "$tools/usr/bin/meson" install -C "$work/build" --strip > "$work/install.log" 2>&1
+# the licence notices travel with the package, where tools/lara-engine.py keeps them (share/doc/<name>/copyright)
+mkdir -p "$out/usr/share/doc/mesa"
+{ echo "Mesa $version, built by Lara's tools/lara-mesa.sh with these patches: $(cd "$patches" && echo mesa-*.patch)"
+  echo; cat "$work/mesa-$version/docs/license.rst"
+  for licence in $(cd "$work/mesa-$version" && find licenses -type f | sort); do
+      printf '\n\n%s\n\n' "== $licence"; cat "$work/mesa-$version/$licence"; done; } > "$out/usr/share/doc/mesa/copyright"
 du -sh "$out"
 find "$out" -name '*.so*' -type f | sed "s|$out||"
