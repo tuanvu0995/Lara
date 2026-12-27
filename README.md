@@ -10,6 +10,14 @@ Lara is the web browser of MeoOS. It has two parts:
 How it is built, how the two parts talk and what works: [docs/browser.md](docs/browser.md). Some of that
 document still says MeoOS, the earlier name of MeoOS.
 
+![Lara with three tabs in the title bar, light look](docs/screenshots/tabs-light.png)
+
+![Lara with three tabs in the title bar, dark look](docs/screenshots/tabs-dark.png)
+
+Page shown: Wikipedia, Main Page. Text CC BY-SA 4.0. Taken in QEMU.
+
+![The downloads list open in Lara, dark look](docs/screenshots/downloads-dark.png)
+
 ## State
 
 Lara is young and works only on MeoOS (ARM64 and x86-64), where it is tested in QEMU and on one PC. It
