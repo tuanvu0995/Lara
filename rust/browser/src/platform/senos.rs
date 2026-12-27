@@ -25,6 +25,7 @@ const SBX_REQUEST: c_long = 0x1051;
 const SBX_NETWORK: c_long = 2;
 const SBX_FILES_DOWNLOADS: c_long = 12;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
+const SHOW_IN_FILES: c_long = 0x103F;
 const SBX_ALLOW: c_long = 1;
 
 // Operations of WIN_CTL.
@@ -412,6 +413,16 @@ impl Window for SenosWindow {
 
     fn is_full_screen(&self) -> bool {
         self.full_screen
+    }
+
+    fn show_in_files(&mut self, path: &std::path::Path) -> bool {
+        use std::os::fd::AsRawFd;
+        // The system takes an open file, never a path: it shows only what this app may read.
+        let Ok(file) = std::fs::File::open(path) else {
+            return false;
+        };
+        // SAFETY: The call takes a descriptor that stays open until it returns.
+        unsafe { call(SHOW_IN_FILES, [file.as_raw_fd().into(), 0, 0, 0, 0, 0]) == 0 }
     }
 
     fn may_use_downloads(&mut self) -> bool {

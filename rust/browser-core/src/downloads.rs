@@ -29,6 +29,8 @@ pub struct Job {
 pub enum Action {
     Stop,
     Retry,
+    /// Shows the file in the system's file manager.
+    Show,
 }
 
 impl Job {
@@ -36,6 +38,7 @@ impl Job {
         match self.status {
             Status::Running => Some(Action::Stop),
             Status::Failed if self.can_retry => Some(Action::Retry),
+            Status::Done if !self.name.is_empty() => Some(Action::Show),
             _ => None,
         }
     }
@@ -300,6 +303,19 @@ mod tests {
     }
 
     #[test]
+    fn each_state_has_its_button() {
+        assert_eq!(job(1, Status::Running).action(), Some(Action::Stop));
+        assert_eq!(job(1, Status::Failed).action(), Some(Action::Retry));
+        assert_eq!(job(1, Status::Done).action(), Some(Action::Show));
+        let unnamed = Job {
+            name: String::new(),
+            ..job(1, Status::Done)
+        };
+        assert_eq!(unnamed.action(), None);
+        assert_eq!(job(1, Status::Stopped).action(), None);
+    }
+
+    #[test]
     fn a_stopped_download_leaves_the_list() {
         let mut jobs = Jobs::default();
         assert_eq!(jobs.running_percent(), None);
@@ -317,16 +333,21 @@ mod tests {
             job(1, Status::Running),
             job(2, Status::Done),
             job(3, Status::Failed),
+            Job {
+                name: String::new(),
+                ..job(4, Status::Done)
+            },
         ];
         let shown = list(jobs.iter(), 710, 48, 400);
         assert_eq!((shown.area.x, shown.area.y, shown.area.w), (390, 48, 320));
-        assert_eq!(shown.area.h, 60 + 53 + 53 + 2);
-        assert_eq!(
-            shown.entries[1].button,
-            Rect::default(),
-            "a done job has no button"
-        );
+        assert_eq!(shown.area.h, 60 + 53 + 53 + 53 + 2);
+        assert!(shown.entries[1].button.w > 0, "a done job shows its file");
         assert!(shown.entries[2].button.w > 0);
+        assert_eq!(
+            shown.entries[3].button,
+            Rect::default(),
+            "a job without a file has no button"
+        );
         assert_eq!(list(jobs.iter(), 710, 48, 170).entries.len(), 2);
         assert_eq!(list(std::iter::empty(), 710, 48, 400).area.h, 34);
     }

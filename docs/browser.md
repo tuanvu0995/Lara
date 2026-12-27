@@ -499,7 +499,9 @@ running program, and they are the rules `lara-web` must keep: a name from the se
 engine keeps a leading dot, so the browser renames a finished hidden file (`../../.bashrc` ends up as
 `bashrc`), again never over another file. The list holds the
 downloads of this run; those that do not fit the window are not shown; closing the window ends the running
-ones. Not there: "Show in Files" (there is no file manager to call on Linux), pausing, clearing the list.
+ones. A finished download's button opens Files at it with it selected (MeoOS's `win_show_in_files`, which takes the
+file open, never its path, and only right after a click; Linux has no such call, so the button does nothing there).
+Not there: pausing, clearing the list.
 
 **Settings** (a tab, from the menu button). One panel, "General":
 

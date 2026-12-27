@@ -44,10 +44,25 @@ impl<W: Window> App<W> {
             .iter()
             .zip(self.downloads.jobs.iter())
             .find(|(entry, _)| entry.button.contains(x, y))
-            .and_then(|(_, job)| Some((job.id, job.action()?)));
+            .and_then(|(_, job)| Some((job.id, job.action()?, job.name.clone())));
         match pressed {
-            Some((id, Action::Stop)) if button == Button::Left => self.engine.cancel_download(id),
-            Some((id, Action::Retry)) if button == Button::Left => self.engine.retry_download(id),
+            Some((id, Action::Stop, _)) if button == Button::Left => self.engine.cancel_download(id),
+            Some((id, Action::Retry, _)) if button == Button::Left => self.engine.retry_download(id),
+            Some((_, Action::Show, name)) if button == Button::Left => {
+                // where lara-web put it (web/lara-web/views.c, set_destination); the system asks for this
+                // press, so it is made now and not later
+                let folder = std::env::var_os("XDG_DOWNLOAD_DIR")
+                    .filter(|folder| !folder.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| {
+                        std::env::var_os("HOME").map(|home| std::path::Path::new(&home).join("Downloads"))
+                    });
+                if let Some(folder) = folder {
+                    self.window.show_in_files(&folder.join(name));
+                }
+                self.close_popups();
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

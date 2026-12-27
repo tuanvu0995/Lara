@@ -50,4 +50,9 @@ pub trait Window {
     }
     /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
     fn set_menus(&mut self, _spec: &str) {}
+    /// Opens the system's file manager at `path`'s folder with it selected; false if the system refused. Only
+    /// right after the user's click or key press.
+    fn show_in_files(&mut self, _path: &std::path::Path) -> bool {
+        false
+    }
 }

@@ -99,6 +99,7 @@ pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &
             let icon = match action {
                 Action::Stop => "close",
                 Action::Retry => "rotr",
+                Action::Show => "files",
             };
             painter.icon(icon, entry.button, t.text);
         }
