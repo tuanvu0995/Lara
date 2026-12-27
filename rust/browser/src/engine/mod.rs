@@ -6,6 +6,7 @@ mod spawn;
 mod surface;
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use browser_core::address::Failure;
 use browser_core::downloads::{Job, Status};
@@ -98,7 +99,14 @@ pub struct Engine {
     views: HashMap<u64, View>,
     /// The number of the last view that we made.
     last_view: u64,
+    /// Views whose last frame is answered only at `FRAME_GAP` after the one before it, so that a page draws
+    /// no more often than the screen shows.
+    held: Vec<(u64, Instant)>,
+    last_done: HashMap<u64, Instant>,
 }
+
+/// The shortest time between two frames of one page: the screen's 60 a second.
+const FRAME_GAP: Duration = Duration::from_micros(16_667);
 
 fn text_of(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
@@ -129,6 +137,8 @@ impl Engine {
             running: Some(Running { socket, _child: child }),
             views: HashMap::new(),
             last_view: 0,
+            held: Vec::new(),
+            last_done: HashMap::new(),
         })
     }
 
@@ -201,10 +211,44 @@ impl Engine {
                 _ => apply(&mut self.views, id, &message, &mut events),
             }
         }
+        let now = Instant::now();
         for id in painted {
-            self.send(Command::FrameDone, id, [0; 4], "")?;
+            let due = self.last_done.get(&id).map_or(now, |&done| done + FRAME_GAP);
+            if !self.held.iter().any(|&(held, _)| held == id) {
+                self.held.push((id, due));
+            }
         }
+        self.answer_frames()?;
         Ok(events)
+    }
+
+    /// Answers the frames whose time has come.
+    pub fn answer_frames(&mut self) -> Result<(), Error> {
+        let now = Instant::now();
+        let mut due = Vec::new();
+        self.held.retain(|&(id, at)| {
+            let ready = at <= now;
+            if ready {
+                due.push(id);
+            }
+            !ready
+        });
+        for id in due {
+            self.last_done.insert(id, now);
+            if self.views.contains_key(&id) {
+                self.send(Command::FrameDone, id, [0; 4], "")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How long until a held frame is to be answered.
+    pub fn next_answer(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.held
+            .iter()
+            .map(|&(_, at)| at.saturating_duration_since(now))
+            .min()
     }
 
     pub fn create_view(&mut self, size: (i32, i32)) -> Result<u64, Error> {
@@ -222,6 +266,8 @@ impl Engine {
 
     pub fn destroy_view(&mut self, view: u64) -> Result<(), Error> {
         self.views.remove(&view);
+        self.held.retain(|&(id, _)| id != view);
+        self.last_done.remove(&view);
         self.send(Command::Destroy, view, [0; 4], "")
     }
 

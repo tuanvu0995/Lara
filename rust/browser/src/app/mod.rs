@@ -207,7 +207,9 @@ impl<W: Window> App<W> {
                 continue;
             }
             let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
-            wait(&[self.window.fd(), self.engine.wake_fd(), diagnoser])?;
+            let held = self.engine.next_answer();
+            wait(&[self.window.fd(), self.engine.wake_fd(), diagnoser], held)?;
+            self.engine.answer_frames()?;
         }
         Ok(())
     }
@@ -1090,8 +1092,8 @@ impl<W: Window> App<W> {
     }
 }
 
-/// Sleeps until one of the descriptors can be read.
-fn wait(descriptors: &[i32]) -> std::io::Result<()> {
+/// Sleeps until one of the descriptors can be read, or for `longest` at most.
+fn wait(descriptors: &[i32], longest: Option<std::time::Duration>) -> std::io::Result<()> {
     let mut polled: Vec<libc::pollfd> = descriptors
         .iter()
         .filter(|&&fd| fd >= 0)
@@ -1101,8 +1103,12 @@ fn wait(descriptors: &[i32]) -> std::io::Result<()> {
             revents: 0,
         })
         .collect();
+    // Rounded up, so that the time has passed on waking.
+    let timeout = longest.map_or(-1, |time| {
+        time.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
+    });
     // SAFETY: `polled` holds the number of entries given.
-    let result = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, -1) };
+    let result = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, timeout) };
     match result {
         -1 if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted => {
             Err(std::io::Error::last_os_error())
