@@ -55,4 +55,4 @@ sources or binaries; `tools/lara-engine.py` leaves those Debian packages out on 
 Lara is under the GNU Lesser General Public License, version 2.1 or (at your option) any later version, the
 licence of WebKit's WebCore. See [COPYING](COPYING). Third-party code and notices: [NOTICE.md](NOTICE.md).
 
-Copyright (C) 2026 Tim Lai.
+Copyright (C) 2026 Pixalab Team.
