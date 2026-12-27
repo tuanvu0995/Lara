@@ -403,7 +403,10 @@ https pages (Wikipedia; the YouTube home page through the steps). The engine is 
 `export` reaches no program, so `LARA_WEB` could not turn it on); `--no-engine` leaves it out. On SenOS Lara:
 
 - opens its window first and asks for the network permission from it (`C3_sbx_request`), then starts `lara-web`:
-  WebKit's network process is a helper, and a helper never asks the user;
+  WebKit's network process is a helper, and a helper never asks the user. The system shows the question only to
+  the user at the screen, so Lara started from another user's shell gets a no without one. Without the permission
+  every failed page says "No network permission", and Reload or "Try again" asks again, so a permission given
+  later (Settings, or `sandbox allow lara network`) works without restarting Lara;
 - gives `lara-web` the library path of the `webkit` package ([above](#the-library-package-webkit)). [Our
   WebKit](#our-webkit) starts its processes from that package's `libexec/` under lower-case names; Debian's starts them from `/usr/lib`, which no app may run, and the engine ends
   with "unable to spawn a new child process";
@@ -466,7 +469,8 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 - **Link** under the pointer: its address at the bottom left.
 - **Views in place of a page**: a new tab, a page that cannot be opened, a refused certificate (only "Go
   back"), a page whose process ended.
-- **Why a page cannot be opened**: "No network" when the machine has no default route, "Page not found" when
+- **Why a page cannot be opened**: "No network permission" when the system has not given it,
+  "No network" when the machine has no default route, "Page not found" when
   the system's resolver answers that the name does not exist, and "No answer" for everything else ("took too
   long" after 5 s). The engine does not say why, so the browser looks itself (`diagnose.rs`,
   `browser_core::load_error`), after the failure and off the main thread. Until the answer is there the view

@@ -44,6 +44,10 @@ pub trait Window {
     fn is_full_screen(&self) -> bool {
         false
     }
+    /// May the app use the network? The system may ask the user, once; a later call sees a grant made since.
+    fn may_use_network(&mut self) -> bool {
+        true
+    }
     /// May downloads go to the user's Downloads folder? The system may ask the user, once.
     fn may_use_downloads(&mut self) -> bool {
         true

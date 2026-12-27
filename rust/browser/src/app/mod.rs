@@ -54,6 +54,8 @@ pub struct App<W: Window> {
     engine: Engine,
     /// None without an engine, which alone reports pages that fail.
     diagnoser: Option<Diagnoser>,
+    /// Whether the system gave the network permission when it was last asked.
+    network: bool,
     theme: &'static Theme,
     /// Whether the look follows the system's; not when the command line chose one.
     follows_system: bool,
@@ -114,6 +116,7 @@ impl<W: Window> App<W> {
         let mut app = Self {
             window,
             diagnoser: engine.is_present().then(Diagnoser::new).transpose()?,
+            network: true,
             engine,
             theme,
             follows_system: false,
@@ -366,8 +369,17 @@ impl<W: Window> App<W> {
         self.engine.reload(view)
     }
 
+    /// What the system answered when Lara asked for the network permission at start.
+    pub fn set_network(&mut self, allowed: bool) {
+        self.network = allowed;
+    }
+
     /// Reload, or stop when the page is loading.
     fn reload_or_stop(&mut self) -> Result<(), Error> {
+        // Asked again, so a permission given since the start is used without restarting Lara.
+        if !self.network {
+            self.network = self.window.may_use_network();
+        }
         let Some(tab) = self.tabs.active_mut() else {
             return Ok(());
         };
@@ -868,6 +880,12 @@ impl<W: Window> App<W> {
             return;
         }
         if tab.failed.as_ref().is_some_and(|(url, _)| *url == state.url) {
+            return;
+        }
+        if !self.network {
+            // Nothing to look for: without the permission no page can load.
+            tab.failed = Some((state.url.clone(), Some(Reason::NoPermission)));
+            self.dirty = true;
             return;
         }
         tab.failed = Some((state.url.clone(), None));

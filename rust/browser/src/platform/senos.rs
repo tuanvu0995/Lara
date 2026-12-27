@@ -425,6 +425,10 @@ impl Window for SenosWindow {
         unsafe { call(SHOW_IN_FILES, [file.as_raw_fd().into(), 0, 0, 0, 0, 0]) == 0 }
     }
 
+    fn may_use_network(&mut self) -> bool {
+        ask_network()
+    }
+
     fn may_use_downloads(&mut self) -> bool {
         // SAFETY: The call takes a permission number and nothing else.
         unsafe { call(SBX_REQUEST, [SBX_FILES_DOWNLOADS, 0, 0, 0, 0, 0]) == SBX_ALLOW }

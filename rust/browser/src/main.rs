@@ -20,6 +20,8 @@ use platform::senos::SenosWindow as SystemWindow;
 #[cfg(not(feature = "senos"))]
 use platform::x11::X11Window as SystemWindow;
 
+use platform::Window;
+
 type Error = Box<dyn std::error::Error>;
 
 /// What the app asks SenOS for (docs/sandbox-design.md, "Manifest"): the `c3os` note with version 1, size 16
@@ -72,17 +74,15 @@ fn run() -> Result<(), Error> {
 
     // The window first: on SenOS only a process with a window may ask the user for the network, and the engine's
     // network process, a helper, never asks (docs/helpers.md).
-    let window = SystemWindow::open("Browser", size.0, size.1)?;
-    #[cfg(feature = "senos")]
-    if engine {
-        platform::senos::ask_network();
-    }
+    let mut window = SystemWindow::open("Browser", size.0, size.1)?;
+    let network = !engine || window.may_use_network();
     let engine = if engine {
         engine::Engine::start(&path)?
     } else {
         engine::Engine::absent()
     };
     let mut app = app::App::new(window, engine, theme, &addresses)?;
+    app.set_network(network);
     if follows_system {
         app.follow_system_theme();
     }

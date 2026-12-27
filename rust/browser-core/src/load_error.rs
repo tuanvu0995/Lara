@@ -20,6 +20,8 @@ pub enum Lookup {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
+    /// The system has not given this app the network permission.
+    NoPermission,
     NotFound,
     NoNetwork,
     NoAnswer { slow: bool },
@@ -57,6 +59,7 @@ pub fn message(reason: Option<Reason>, host: &str) -> (&'static str, String) {
     match reason {
         // Not known yet.
         None => ("Page can't open", String::new()),
+        Some(Reason::NoPermission) => ("No network permission", "Lara may not use the network".to_owned()),
         Some(Reason::NotFound) => ("Page not found", format!("No site at {host}")),
         Some(Reason::NoNetwork) => ("No network", "Check the connection".to_owned()),
         Some(Reason::NoAnswer { slow: true }) => ("No answer", format!("{host} took too long")),
@@ -103,5 +106,11 @@ mod tests {
             message(Some(Reason::NotFound), "gardn.example").1,
             "No site at gardn.example"
         );
+    }
+
+    #[test]
+    fn a_missing_permission_says_so() {
+        let (title, line) = message(Some(Reason::NoPermission), "gardn.example");
+        assert!(title.contains("permission") && !line.contains("gardn"));
     }
 }
