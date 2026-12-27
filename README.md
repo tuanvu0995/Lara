@@ -1,19 +1,58 @@
 # Lara
 
-Lara is the web browser of MeoOS: a window of its own (`rust/browser`, a MeoOS or X11 window) around an engine
-process, `lara-web` (`web/lara-web`), which runs WPE WebKit. How it is built, how the two talk and what works:
-[docs/browser.md](docs/browser.md).
+Lara is the web browser of MeoOS. It has two parts:
 
-| Folder | What |
-|---|---|
-| `rust/browser`, `rust/browser-core` | the window: tabs, toolbar, address bar, the protocol to the engine |
-| `web/lara-web` | the engine process, C with GLib and WPE WebKit |
-| `tools/lara-*.sh`, `tools/lara-engine.py`, `tools/browser-senos.sh` | building the window, the engine process, Mesa and the engine tree |
-| `tools/senos-steps`, `tools/ladder` | step programs that bring WebKit up on MeoOS one piece at a time |
+- **the window** (`rust/browser`, `rust/browser-core`, Rust): tabs in the title bar, toolbar, address bar,
+  menus, downloads, find bar; it draws with MeoOS's drawing library and shows the page the engine painted;
+- **the engine process** `lara-web` (`web/lara-web`, C with GLib): runs [WPE WebKit](https://wpewebkit.org/)
+  2.54.4 headless and hands the window its frames over a socket.
 
-MeoOS carries this repository as the submodule `lara`.
+How it is built, how the two parts talk and what works: [docs/browser.md](docs/browser.md). Some of that
+document still says SenOS, the earlier name of MeoOS.
+
+## State
+
+Lara is young and works only on MeoOS (ARM64 and x86-64), where it is tested in QEMU and on one PC. It
+loads and draws real sites (Wikipedia, GitHub, Hacker News, MDN), has tabs, downloads, page icons, find in
+page, light and dark looks and asks the system before it uses the network. WebKit paints on the CPU
+(Mesa's `softpipe`); there is no GPU drawing yet. Missing pieces are listed under "Not done" in
+[docs/browser.md](docs/browser.md). A development window for Linux with X11 exists for work on the window
+alone.
+
+**It needs MeoOS to build and to run.** This repository is carried by MeoOS as the submodule `lara`: the
+window compiles MeoOS's drawing library (`gui/gfx.c` and friends) from the MeoOS checkout around it, and the
+packages it runs from (`lara` and the library package `webkit`) are installed by MeoOS's package manager.
+
+## Building
+
+Inside a MeoOS checkout (Lara at `lara/`):
+
+```sh
+tools/browser-senos.sh build-browser/senos [x86_64]   # the window for MeoOS (ARM64 unless x86_64)
+tools/lara-webkit.sh ...                              # WPE WebKit 2.54.4 and lara-web, in a Debian container
+tools/lara-mesa.sh ...                                # Mesa without LLVM, with our softpipe patch
+tools/lara-engine.py ...                              # the engine tree from Debian packages
+tools/lara-packages.sh ...                            # the MeoOS packages lara and webkit
+cargo test --manifest-path rust/browser-core/Cargo.toml
+```
+
+The arguments and the containers each script expects are in its first lines and in
+[docs/browser.md](docs/browser.md) ("Build", "Our WebKit", "The library package `webkit`"). No prebuilt
+packages are published with the source.
+
+## WebKit and our changes to it
+
+WebKit is not in this repository: `tools/lara-webkit.sh` downloads WPE WebKit 2.54.4 from Debian's archive
+(`wpewebkit_2.54.4.orig.tar.xz`, checked against its SHA-256) and builds it. The only changes are made at build
+time and are listed in [NOTICE.md](NOTICE.md): the helper programs get lower-case names, and some features
+are switched off by CMake options. Mesa gets one patch, `tools/patches/mesa-softpipe-lazy-tex-cache.patch`.
+
+The engine contains no decoders or encoders of H.264, H.265 or AAC, and this repository holds none of their
+sources or binaries; `tools/lara-engine.py` leaves those Debian packages out on purpose.
 
 ## Licence
 
-Lara is under the same licence as WebKit's WebCore: the GNU Lesser General Public License, version 2.1 or (at
-your option) any later version. See [COPYING](COPYING).
+Lara is under the GNU Lesser General Public License, version 2.1 or (at your option) any later version, the
+licence of WebKit's WebCore. See [COPYING](COPYING). Third-party code and notices: [NOTICE.md](NOTICE.md).
+
+Copyright (C) 2026 Tim Lai.
