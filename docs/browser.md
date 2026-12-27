@@ -162,15 +162,12 @@ With its JIT on, WebKit reserves 512 MB of memory that is writable and executabl
 web processes (**measured**, WPE 2.54.4). SenOS refuses such memory to everyone. With the calls refused, the test
 pages still work, without a JIT: a JavaScript loop took 570 ms instead of 33 ms (**measured** on Linux).
 
-Decided by the owner (2026-12-25): an app may be configured to get this exception, and any developer who needs it
-may ask. Design (**Planned**, kernel work, not part of Lara):
-
-- a permission `jit` declared in the app's manifest ([sandbox-design.md](sandbox-design.md)), checked where
-  `mmap` and `mprotect` refuse today; `SCTLR_EL1.WXN`, the page table bits and the sandbox's own rule have to
-  follow;
-- open: whether the user is asked on first use or only sees a switch in Settings.
-
-Until then `lara-web` sets `JSC_useJIT=false` on SenOS.
+Decided by the owner (2026-12-25): an app may be configured to get this exception. Built in MeoOS (`8e4ff5e1`
+has it): a package declares `jit` for its programs ([sandbox-design.md](sandbox-design.md)), and a process the
+sandbox allows `jit` gets writable and executable anonymous memory. `tools/lara-packages.sh` declares it for
+`wpewebprocess`, and Lara leaves WebKit's JIT on (up to `ef6fc51` it set `JSC_useJIT=false`). On MeoOS x86-64 in
+QEMU (KVM, 4 cores, packages installed with `pkg install`), 2026-12-27: a 3·10⁷-step loop took 599 ms with the JIT
+against 2234 ms without, building and sorting 2·10⁵ objects 112 ms against 279 ms (**measured**).
 
 **No trial on Linux first** (the owner's decision, 2026-12-25): Lara with its engine is first run on SenOS, once the
 kernel work in the table above is there. Until then `lara-web` is only compiled, never linked or run.
