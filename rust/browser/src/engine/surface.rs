@@ -56,8 +56,8 @@ impl Surface {
         })
     }
 
-    /// Takes over the changed rectangle (`x`, `y`, width, height), cut to the picture.
-    pub fn update(&mut self, [x, y, width, height]: [i32; 4]) {
+    /// Takes over the changed rectangle (`x`, `y`, width, height), cut to the picture, which it returns.
+    pub fn update(&mut self, [x, y, width, height]: [i32; 4]) -> [i32; 4] {
         self.painted = true;
         let clamp = |value: i32, limit: usize| (value.max(0) as usize).min(limit);
         let (left, top) = (clamp(x, self.width), clamp(y, self.height));
@@ -71,6 +71,7 @@ impl Surface {
                 unsafe { std::slice::from_raw_parts(self.shared.add(start), right.saturating_sub(left)) };
             self.pixels[start..start + from.len()].copy_from_slice(from);
         }
+        [left, top, right.saturating_sub(left), bottom.saturating_sub(top)].map(|value| value as i32)
     }
 
     /// Draws the picture into `target`, a canvas of `stride` pixels per row, with its top left corner at
@@ -89,6 +90,39 @@ impl Surface {
         let rows = self.pixels.chunks_exact(self.width).take(height);
         for (row, target_row) in rows.zip(target.chunks_exact_mut(stride).skip(y)) {
             target_row[x..x + width].copy_from_slice(&row[..width]);
+        }
+    }
+}
+
+impl Surface {
+    /// Draws the part `[x, y, width, height]` of the picture like `blit`, the picture's corner at
+    /// (`left`, `top`) of `target`, cut to `clip`.
+    pub fn blit_part(
+        &self,
+        target: &mut [u32],
+        stride: usize,
+        (left, top): (i32, i32),
+        clip: (i32, i32),
+        [x, y, width, height]: [i32; 4],
+    ) {
+        let (Ok(left), Ok(top)) = (usize::try_from(left), usize::try_from(top)) else {
+            return;
+        };
+        if !self.painted {
+            return;
+        }
+        let clamp = |value: i32, limit: usize| (value.max(0) as usize).min(limit);
+        let right_limit = clamp(clip.0, self.width).min(stride.saturating_sub(left));
+        let bottom_limit = clamp(clip.1, self.height);
+        let (x0, y0) = (clamp(x, right_limit), clamp(y, bottom_limit));
+        let x1 = clamp(x.saturating_add(width), right_limit);
+        let y1 = clamp(y.saturating_add(height), bottom_limit);
+        for row in y0..y1 {
+            let from = &self.pixels[row * self.width + x0..row * self.width + x1];
+            let at = (top + row) * stride + left + x0;
+            if let Some(to) = target.get_mut(at..at + from.len()) {
+                to.copy_from_slice(from);
+            }
         }
     }
 }

@@ -17,6 +17,10 @@ pub trait Window {
     fn next_event(&mut self) -> Option<Event>;
     /// Shows `pixels` (`0xXXRRGGBB`, rows of `width`).
     fn present(&mut self, pixels: &[u32], width: i32, height: i32);
+    /// Shows `pixels` like `present`, where only the rectangle `[x, y, width, height]` can have changed.
+    fn present_rect(&mut self, pixels: &[u32], width: i32, height: i32, _changed: [i32; 4]) {
+        self.present(pixels, width, height);
+    }
     fn set_title(&mut self, title: &str);
     /// Puts `text` on the system clipboard.
     fn set_clipboard(&mut self, text: &str);

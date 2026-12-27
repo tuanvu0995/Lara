@@ -94,6 +94,8 @@ pub struct App<W: Window> {
     /// The spec of the top bar's menus last given to the system.
     menus: String,
     dirty: bool,
+    /// The part of the front page's picture that changed since it was last shown, while nothing else did.
+    page_damage: Option<[i32; 4]>,
     quit: bool,
 }
 
@@ -148,6 +150,7 @@ impl<W: Window> App<W> {
             page_full_screen: None,
             menus: String::new(),
             dirty: true,
+            page_damage: None,
             quit: false,
         };
         for url in urls {
@@ -193,7 +196,14 @@ impl<W: Window> App<W> {
                 self.save_tabs();
                 self.draw();
                 self.dirty = false;
+                self.page_damage = None;
                 // Drawing may have read events into the window system's queue, where poll cannot see them.
+                continue;
+            }
+            if let Some(changed) = self.page_damage.take() {
+                if !self.draw_page_part(changed) {
+                    self.draw();
+                }
                 continue;
             }
             let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
@@ -836,7 +846,13 @@ impl<W: Window> App<W> {
     fn engine_event(&mut self, event: EngineEvent) -> Result<(), Error> {
         match event {
             // A frame of a hidden tab changes nothing on screen.
-            EngineEvent::Painted(view) => self.dirty |= self.view() == Some(view),
+            EngineEvent::Painted(view, changed) if self.view() == Some(view) => {
+                self.page_damage = Some(match self.page_damage {
+                    Some(before) => union(before, changed),
+                    None => changed,
+                });
+            }
+            EngineEvent::Painted(..) => {}
             EngineEvent::Changed(view) => {
                 self.check_failure(view);
                 self.dirty = true;
@@ -935,6 +951,49 @@ impl<W: Window> App<W> {
                 }
             })
             .collect()
+    }
+
+    /// Shows only the part of the front page that changed, when nothing is drawn over the page; false when
+    /// the whole window has to be drawn instead.
+    fn draw_page_part(&mut self, changed: [i32; 4]) -> bool {
+        let (width, height) = self.window.size();
+        let page = self.layout.page;
+        if changed[2] <= 0 || changed[3] <= 0 {
+            return true;
+        }
+        if self.canvas.len() != width as usize * height as usize
+            || self.cover() != PageCover::None
+            || self.menu.is_some()
+            || self.downloads.open
+        {
+            return false;
+        }
+        let Some(view) = self.view().and_then(|id| self.engine.view(id)) else {
+            return false;
+        };
+        // The progress line and the link under the pointer are drawn over the page.
+        let Some(frame) = view
+            .frame
+            .as_ref()
+            .filter(|_| !view.is_loading && view.hovered_link.is_none())
+        else {
+            return false;
+        };
+        frame.blit_part(
+            &mut self.canvas,
+            width as usize,
+            (page.x, page.y),
+            (page.w, page.h),
+            changed,
+        );
+        let [x, y, w, h] = changed;
+        let right = x.saturating_add(w).min(page.w);
+        let bottom = y.saturating_add(h).min(page.h);
+        if right > x && bottom > y {
+            let shown = [page.x + x, page.y + y, right - x, bottom - y];
+            self.window.present_rect(&self.canvas, width, height, shown);
+        }
+        true
     }
 
     fn draw(&mut self) {
@@ -1050,4 +1109,18 @@ fn wait(descriptors: &[i32]) -> std::io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+/// The smallest rectangle `[x, y, width, height]` that holds both.
+fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
+    if a[2] <= 0 || a[3] <= 0 {
+        return b;
+    }
+    if b[2] <= 0 || b[3] <= 0 {
+        return a;
+    }
+    let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+    let right = (a[0] + a[2]).max(b[0] + b[2]);
+    let bottom = (a[1] + a[3]).max(b[1] + b[3]);
+    [x, y, right - x, bottom - y]
 }

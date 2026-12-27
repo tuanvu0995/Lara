@@ -485,6 +485,58 @@ impl Window for SenosWindow {
         }
     }
 
+    fn present_rect(
+        &mut self,
+        pixels: &[u32],
+        width: i32,
+        height: i32,
+        [x, y, w_changed, h_changed]: [i32; 4],
+    ) {
+        let Surface { px, w, h, stride, .. } = self.surface;
+        if (width, height) != self.size() || px == 0 || width <= 0 || height <= 0 || stride < w {
+            return;
+        }
+        let (left, top) = (x.clamp(0, width) as usize, y.clamp(0, height) as usize);
+        let right = x.saturating_add(w_changed).clamp(0, width) as usize;
+        let bottom = y.saturating_add(h_changed).clamp(0, height) as usize;
+        if left >= right || top >= bottom {
+            return;
+        }
+        let (row, content, edge, stride) = (w as usize, width as usize, self.edge as usize, stride as usize);
+        assert!(pixels.len() >= content * height as usize);
+        // SAFETY: The kernel mapped h rows of stride pixels at px, and nothing else holds a reference.
+        let shown =
+            unsafe { std::slice::from_raw_parts_mut(px as *mut u32, stride * (h as usize - 1) + row) };
+        // The strips under the frame line repeat the pixels next to them (see `present`): a change at an edge
+        // reaches into them, and one in the last row into the rows below it.
+        let first = if left == 0 { 0 } else { edge + left };
+        let end = if right == content { row } else { edge + right };
+        let last = if bottom == height as usize {
+            h as usize
+        } else {
+            bottom
+        };
+        for y in top..last {
+            let start = y.min(height as usize - 1) * content;
+            let new = &pixels[start..start + content];
+            let line = &mut shown[y * stride..y * stride + row];
+            if left == 0 {
+                line[..edge].fill(new[0]);
+            }
+            line[edge + left..edge + right].copy_from_slice(&new[left..right]);
+            if right == content {
+                line[edge + content..].fill(new[content - 1]);
+            }
+        }
+        let rect = [
+            first as c_long,
+            top as c_long,
+            (end - first) as c_long,
+            (last - top) as c_long,
+        ];
+        self.control(CTL_PRESENT_RECT, rect);
+    }
+
     fn set_title(&mut self, title: &str) {
         let title = c_text(title);
         // SAFETY: A NUL-terminated string.

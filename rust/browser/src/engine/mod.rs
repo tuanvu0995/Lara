@@ -66,8 +66,8 @@ pub enum Find {
 pub enum EngineEvent {
     /// Something about a view changed: title, address, loading, link under the pointer, crash.
     Changed(u64),
-    /// A view has a new frame.
-    Painted(u64),
+    /// A view has a new frame; this rectangle of its picture changed.
+    Painted(u64, [i32; 4]),
     /// A page opened a view of its own, such as through `target=_blank`.
     Opened(u64),
     /// A page closed its view.
@@ -189,12 +189,13 @@ impl Engine {
                 }
                 report::FRAME => {
                     if let Some(view) = self.views.get_mut(&id) {
-                        if let Some(frame) = &mut view.frame {
-                            frame.update(message.value);
-                        }
+                        let changed = view
+                            .frame
+                            .as_mut()
+                            .map_or([0; 4], |frame| frame.update(message.value));
                         view.step.painted();
                         painted.push(id);
-                        events.push(EngineEvent::Painted(id));
+                        events.push(EngineEvent::Painted(id, changed));
                     }
                 }
                 _ => apply(&mut self.views, id, &message, &mut events),
