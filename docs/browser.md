@@ -205,11 +205,18 @@ ICU 38, flite 27, z3 25. Trimming to about 400 to 600 MB is an **estimate**: loc
 encoders can go easily, and LLVM goes (below).
 
 **Never LLVM** (the owner's decision, 2026-12-25): the aim is to use the GPU for everything, and a computer without a
-usable GPU draws slowly rather than getting LLVM. The plan, none of it tried:
+usable GPU draws slowly rather than getting LLVM. The plan:
 
-1. Mesa is built without LLVM, which also drops z3: about 160 MB less.
+1. Mesa is built without LLVM, which also drops z3: `tools/lara-mesa.sh` (`ARCH=aarch64|x86_64`), given to
+   `tools/lara-engine.py engine <dir> <arch> <webkit> <mesa>` in place of Debian's Mesa. Done for x86-64: the
+   `webkit` package went from 592 to 386 MB.
 2. Until applications can use the GPU, and on a computer without a usable one, WebKit draws with `softpipe`.
 3. Later WebKit, and only WebKit, gets OpenGL ES through Mesa's Zink on Vulkan.
+
+**Our patch of softpipe** (`tools/patches/mesa-softpipe-lazy-tex-cache.patch`, applied by `tools/lara-mesa.sh`): a
+softpipe context made all its 192 texture caches at once and touched about 12 MiB of them; WebKit's web process makes
+about 12 contexts even for an empty page, so 150 MiB of every tab was those caches. The patch makes a cache when a
+texture is first bound to its slot. See [Memory and start](#memory-and-start).
 
 **To measure on SenOS, later:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
 `llvmpipe` (`GALLIUM_DRIVER=softpipe`), which all measurements above used. The comparison does not reopen the
@@ -240,8 +247,8 @@ in an ARM64 container (Apple's `container` on an M-series Mac), x86-64 in a Dock
 * **Left out**: speech (and flite), WebXR, gamepads, DRM-protected media, WebDriver, spelling, ATK, the Wayland and
   DRM platforms, MiniBrowser, introspection, bubblewrap. **Kept**: WebRTC through GStreamer, media capture,
   WebCodecs, WebAssembly, AVIF, WOFF2: what Meet and Discord use.
-* `tools/lara-engine.py engine <dir> <arm64|amd64> <webkit>` puts it in place of Debian's WebKit and adds what
-  WebRTC loads (`libgstreamer-plugins-bad1.0-0`, `gstreamer1.0-nice`); `tree` and `check` take either architecture.
+* `tools/lara-engine.py engine <dir> <arm64|amd64> <webkit> [<mesa>]` puts it in place of Debian's WebKit (and
+  `tools/lara-mesa.sh`'s Mesa in place of Debian's) and adds what WebRTC loads (`libgstreamer-plugins-bad1.0-0`, `gstreamer1.0-nice`); `tree` and `check` take either architecture.
 
 **Measured** (2026-12-26):
 
@@ -569,6 +576,32 @@ are for WPE's own test browser (MiniBrowser), **not** for Lara.
 
 The Mac's load differed between runs, so times are rough. Claude and ClickUp were not measured. GitHub's sign-in
 page refused the automated browser; the cause is not known.
+
+## Memory and start
+
+On MeoOS x86-64 in QEMU (KVM, 4 cores, 3 GB, 800x600, softpipe, JIT off), 2026-12-27. Memory: `MemUsed` of
+`/proc/meminfo` and `PRIVATE_KB` of `/proc/procs` (pages a process does not share), read on the serial console 8 s
+after the first page, and 5 s after four more tabs (en.wikipedia.org/wiki/Linux, news.ycombinator.com,
+developer.mozilla.org's HTML page, github.com/torvalds/linux, 12 s each). Start: from Enter on `lara <url>` in the
+Terminal to the local test page's request sent after its second animation frame; cold is the first start after a
+reboot, warm a start after closing Lara.
+
+| | before | after |
+|---|---|---|
+| 1 tab, system `MemUsed` | 380 MB | 176 MB |
+| 1 tab, web process private | 197 MB | 36 MB |
+| 1 tab, all of Lara private | 222 MB | 60 MB |
+| 5 tabs, system `MemUsed` | 1450 MB | 618 MB |
+| 5 tabs, all of Lara private | 1227 MB | 453 MB |
+| start to first page, cold | 1.5 to 1.7 s | 1.1 to 1.45 s |
+| start to first page, warm | | 0.5 to 0.6 s |
+| `webkit` package | 592 MB | 386 MB |
+
+Before: Debian's Mesa (with LLVM). After: our Mesa with the softpipe patch above. Tried and left: Skia drawing on the
+CPU (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`: 56 MB less with one tab, 250 MB more with five), the system's malloc
+(`Malloc=1`: no change), `llvmpipe` (83 MB private, but LLVM). A web process of `about:blank` was 194 MB private
+before with 1 GB or 3 GB of memory alike; the 150 MB of texture caches was found by counting allocations by caller.
+Some starts took up to 9 s while the Linux machine running QEMU was busy with other work; those were left out.
 
 ## Not done
 

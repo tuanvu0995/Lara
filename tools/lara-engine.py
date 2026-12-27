@@ -4,9 +4,10 @@
 index, and unpacked into a folder of its own.
 
     lara-engine.py toolchain <dir>          a compiler for ARM64 and glib-compile-schemas, of this system's release
-    lara-engine.py engine <dir> [arm64|amd64] [<webkit>]
+    lara-engine.py engine <dir> [arm64|amd64] [<webkit>] [<mesa>]
                                             WPE WebKit and what it loads (Debian forky): <dir>/root; with <webkit>,
-                                            the install folder of tools/lara-webkit.sh in place of Debian's WebKit
+                                            the install folder of tools/lara-webkit.sh in place of Debian's WebKit;
+                                            with <mesa>, that of tools/lara-mesa.sh in place of Debian's Mesa
     lara-engine.py sysroot <dir> <engine>   the engine's files with its headers, to link against: <dir>/root
     lara-engine.py tree <engine> <tools> <out>   the engine as files of a SenOS disk: no links, no documentation
     lara-engine.py library <tree> <out>     a tree as MeoOS's library package `webkit` (/data/apps/webkit): lib/,
@@ -135,20 +136,27 @@ def toolchain(directory):
     unpack(packages, closure(packages, provides, roots, here | NEVER | own), directory)
 
 
-def engine(directory, arch='arm64', webkit=None):
+# Debian's Mesa, which brings LLVM (and z3): with our own (tools/lara-mesa.sh) none of them comes along.
+DEBIAN_MESA = {'libegl-mesa0', 'libgl1-mesa-dri', 'libgbm1', 'mesa-libgallium', 'libglx-mesa0'}
+
+
+def engine(directory, arch='arm64', webkit=None, mesa=None):
     if arch not in ARCHES:
         sys.exit(f'{arch}: not one of {", ".join(ARCHES)}')
     packages, provides = index(ENGINE_SUITE, arch)
     root = os.path.join(directory, 'root')
     os.makedirs(root, exist_ok=True)
     merged_usr(root)
-    names = closure(packages, provides, ENGINE + (OWN_WEBKIT if webkit else []), NEVER | PATENTED)
+    roots = [name for name in ENGINE if not (mesa and name in DEBIAN_MESA)] + (OWN_WEBKIT if webkit else [])
+    names = closure(packages, provides, roots, NEVER | PATENTED | (DEBIAN_MESA if mesa else set()))
     if webkit:
         # what Debian's WebKit loads stays; its own files give way to ours
         names.remove('libwpewebkit-2.0-1')
     unpack(packages, names, directory)
     if webkit:
         subprocess.run(['cp', '-R', os.path.join(webkit, '.') , root], check=True)
+    if mesa:
+        subprocess.run(['cp', '-R', os.path.join(mesa, '.'), root], check=True)
     with open(os.path.join(directory, 'arch.txt'), 'w') as file:
         file.write(arch + '\n')
 
@@ -424,7 +432,7 @@ def check(out):
         sys.exit(1)
 
 
-commands = {'toolchain': (toolchain, 1, 1), 'engine': (engine, 1, 3), 'sysroot': (sysroot, 2, 2), 'tree': (tree, 3, 3),
+commands = {'toolchain': (toolchain, 1, 1), 'engine': (engine, 1, 4), 'sysroot': (sysroot, 2, 2), 'tree': (tree, 3, 3),
             'library': (library, 2, 2), 'check': (check, 1, 1)}
 if len(sys.argv) < 2 or sys.argv[1] not in commands or not \
         commands[sys.argv[1]][1] <= len(sys.argv) - 2 <= commands[sys.argv[1]][2]:
