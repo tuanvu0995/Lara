@@ -123,11 +123,13 @@ impl Engine {
         // SenOS: WebKit's own sandbox cannot run there. The JIT stays on: the package declares `jit`, and the system
         // gives the engine's processes writable and executable memory (docs/browser.md).
         // The engine is the library package `webkit` (tools/lara-webkit.sh), whose libraries the loader finds only
-        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit").
+        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit"). Skia paints the
+        // page tiles on the CPU: with our Mesa this scrolls 2.5 times as fast for the same memory ("Memory and start").
         let libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
         let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
             &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("LD_LIBRARY_PATH", libs),
-              ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe")]
+              ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe"),
+              ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")]
         } else {
             &[]
         };

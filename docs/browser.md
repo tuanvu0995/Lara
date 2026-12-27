@@ -600,8 +600,22 @@ reboot, warm a start after closing Lara.
 | start to first page, warm | | 0.5 to 0.6 s |
 | `webkit` package | 592 MB | 386 MB |
 
-Before: Debian's Mesa (with LLVM). After: our Mesa with the softpipe patch above. Tried and left: Skia drawing on the
-CPU (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`: 56 MB less with one tab, 250 MB more with five), the system's malloc
+Before: Debian's Mesa (with LLVM). After: our Mesa with the softpipe patch above.
+
+**Skia paints on the CPU** (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`, set by the window since 27 December). Measured
+with the window that presents only changed parts and draws at most 60 times a second, x86-64 QEMU (KVM, 4 cores,
+3 GB), window 1900x1000, system memory in use (MemUsed):
+
+| | softpipe | CPU painting |
+|---|---|---|
+| 1 tab (Wikipedia) | 384 MB | 373 MB |
+| 5 tabs | 943 MB | 945 MB |
+| scrolling a long page, whole frames a second | 2.6 | 6.4 |
+
+On ARM64 QEMU: 1 tab 293 and 287 MB, 5 tabs 726 and 687 MB. An earlier try with Debian's Mesa had cost 250 MB
+more with five tabs; with our Mesa it costs nothing.
+
+Tried and left: the system's malloc
 (`Malloc=1`: no change), `llvmpipe` (83 MB private, but LLVM). A web process of `about:blank` was 194 MB private
 before with 1 GB or 3 GB of memory alike; the 150 MB of texture caches was found by counting allocations by caller.
 Some starts took up to 9 s while the Linux machine running QEMU was busy with other work; those were left out.
