@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes MeoOS's two packages of the browser (docs/browser.md, "Packages"): `webkit`, the engine as a shared library
 # of the vendor, and `lara`, the app that depends on it. Runs where the signing key is; nothing else is needed but
-# python3 and MeoOS's tools/c3pkg.py.
+# python3 and MeoOS's tools/c3pkg.py (one that takes PNG icons: MeoOS with ABI 11 or later).
 #
 #   tools/lara-packages.sh <c3pkg.py> <vendor key> aarch64|x86_64 <library tree> <app.elf> <lara-web> <out dir>
 #
@@ -29,12 +29,12 @@ if [ -f "$(dirname "$web")/liblara-drm-bridge.so" ]; then
     mkdir -p "$work/lara/lib"
     cp "$(dirname "$web")/liblara-drm-bridge.so" "$work/lara/lib/liblara-drm-bridge.so"
 fi
-cp "$(dirname "$0")/../rust/browser/lara.txt" "$work/icon.txt"
+cp "$(dirname "$0")/../rust/browser/lara.png" "$work/icon.png"
 cat > "$work/lara.conf" <<CONF
 id = lara
 name = Lara
 version = 0.1.0
-icon = icon.txt
+icon = icon.png
 depends = webkit:$abi >= $version
 jit = webkit:libexec/wpewebprocess
 CONF
