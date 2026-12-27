@@ -205,7 +205,7 @@ impl Chrome<'_> {
         }
     }
 
-    fn button(&self, painter: &mut Painter<'_>, area: Rect, icon: &str, target: Target, enabled: bool) {
+    pub(crate) fn button(&self, painter: &mut Painter<'_>, area: Rect, icon: &str, target: Target, enabled: bool) {
         let t = self.theme;
         let (fill, border, color) = match (enabled, self.hover == target) {
             (false, _) => (t.button_disabled, t.button_disabled_line, t.on_button_disabled),

@@ -59,8 +59,27 @@ pub struct Layout {
     pub address: Rect,
     /// The menu button at the right end of the toolbar.
     pub menu: Rect,
+    /// The find bar under the toolbar, while it is open.
+    pub find: Option<FindBar>,
     pub page: Rect,
 }
+
+/// The find bar: a row of `toolbar_height` and a line, between the toolbar and the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindBar {
+    pub bar: Rect,
+    pub field: Rect,
+    /// Where "1 of 2" is centred.
+    pub count: Rect,
+    pub previous: Rect,
+    pub next: Rect,
+    pub close: Rect,
+}
+
+/// The widest the find field gets.
+const FIND_FIELD_WIDTH: i32 = 240;
+/// The room for the count, which is centred in it.
+const FIND_COUNT_WIDTH: i32 = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -72,6 +91,10 @@ pub enum Target {
     Reload,
     Address,
     Menu,
+    FindField,
+    FindPrevious,
+    FindNext,
+    FindClose,
     Page,
     Nothing,
 }
@@ -192,8 +215,47 @@ impl Layout {
             reload: button(2),
             address,
             menu,
+            find: None,
             page,
         }
+    }
+
+    /// Puts the find bar under the toolbar; the page starts below it.
+    pub fn add_find_bar(&mut self, m: &Metrics) {
+        if self.find.is_some() || self.toolbar.h == 0 {
+            return;
+        }
+        let bar = Rect {
+            y: self.toolbar.y + self.toolbar.h,
+            h: m.toolbar_height + m.border,
+            ..self.toolbar
+        };
+        let y = bar.y + (m.toolbar_height - m.control_height) / 2;
+        let control = |x: i32, w: i32| Rect {
+            x,
+            y,
+            w,
+            h: m.control_height,
+        };
+        let close = control(bar.w - m.toolbar_pad - m.icon_button_width, m.icon_button_width);
+        // Field, count, up and down from the left; what the field may take is what the others leave.
+        let fixed = FIND_COUNT_WIDTH + 2 * m.icon_button_width + 3 * m.control_gap;
+        let room = close.x - m.control_gap - m.toolbar_pad - fixed;
+        let field = control(m.toolbar_pad, room.clamp(0, FIND_FIELD_WIDTH));
+        let count = control(field.x + field.w + m.control_gap, FIND_COUNT_WIDTH);
+        let previous = control(count.x + count.w + m.control_gap, m.icon_button_width);
+        let next = control(previous.x + previous.w + m.control_gap, m.icon_button_width);
+        self.find = Some(FindBar {
+            bar,
+            field,
+            count,
+            previous,
+            next,
+            close,
+        });
+        let top = bar.y + bar.h;
+        self.page.h = (self.page.y + self.page.h - top).max(0);
+        self.page.y = top;
     }
 
     /// The layout when the tabs are in the window's title bar, the top `bar` rows: there is no strip of tabs
@@ -236,6 +298,18 @@ impl Layout {
             }
             if tab.whole.contains(x, y) {
                 return Target::Tab(index);
+            }
+        }
+        if let Some(find) = &self.find {
+            let areas = [
+                (find.field, Target::FindField),
+                (find.previous, Target::FindPrevious),
+                (find.next, Target::FindNext),
+                (find.close, Target::FindClose),
+                (find.bar, Target::Nothing),
+            ];
+            if let Some(&(_, target)) = areas.iter().find(|(area, _)| area.contains(x, y)) {
+                return target;
             }
         }
         let areas = [
@@ -348,6 +422,26 @@ mod tests {
         assert_eq!(layout.page, Rect { x: 0, y: 0, w: 800, h: 600 });
         assert_eq!(layout.hit(10, 10), Target::Page);
         assert!(layout.tabs.is_empty() && layout.toolbar == Rect::default());
+    }
+
+    #[test]
+    fn the_find_bar_sits_between_toolbar_and_page() {
+        let mut layout = layout(1, 0, 0);
+        let page = layout.page;
+        layout.add_find_bar(&M);
+        let find = layout.find.unwrap();
+        assert_eq!(find.bar.y, layout.toolbar.y + layout.toolbar.h);
+        assert_eq!(layout.page.y, find.bar.y + find.bar.h);
+        assert_eq!(layout.page.y + layout.page.h, page.y + page.h);
+        assert!(find.field.w > 0 && find.field.w <= FIND_FIELD_WIDTH);
+        assert!(find.field.x + find.field.w < find.count.x && find.count.x + find.count.w < find.previous.x);
+        assert!(find.previous.x < find.next.x && find.next.x + find.next.w < find.close.x);
+        assert_eq!(layout.hit(find.next.x + 1, find.next.y + 1), Target::FindNext);
+        assert_eq!(layout.hit(find.close.x + 1, find.close.y + 1), Target::FindClose);
+        assert_eq!(layout.hit(find.count.x + 1, find.count.y + 1), Target::Nothing);
+        // Twice is once.
+        layout.add_find_bar(&M);
+        assert_eq!(layout.page.y, find.bar.y + find.bar.h);
     }
 
     #[test]

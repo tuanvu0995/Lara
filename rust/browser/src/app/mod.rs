@@ -11,7 +11,7 @@ use browser_core::tabs::Tabs;
 
 use crate::chrome::{self, Chrome, PageCover, TabLabel};
 use crate::diagnose::{Answer, Diagnoser};
-use crate::engine::{Engine, EngineEvent};
+use crate::engine::{Engine, EngineEvent, Find};
 use crate::gfx::Painter;
 use crate::platform::Window;
 use crate::popup;
@@ -62,8 +62,12 @@ pub struct App<W: Window> {
     canvas: Vec<u32>,
     /// The address bar while it has the keyboard.
     editing: Option<LineEdit>,
-    /// The find box's text while it is open.
+    /// The find bar's text while it is open.
     finding: Option<LineEdit>,
+    /// Keys go to the find bar's field (else to the page).
+    find_focused: bool,
+    /// Which match is shown, from 1; 0 before the first.
+    find_at: u32,
     invalid_address: bool,
     hover: Target,
     /// The button held since a press on the page, so that a drag stays with the page.
@@ -121,6 +125,8 @@ impl<W: Window> App<W> {
             canvas: Vec::new(),
             editing: None,
             finding: None,
+            find_focused: false,
+            find_at: 0,
             invalid_address: false,
             hover: Target::Nothing,
             held: None,
@@ -210,19 +216,21 @@ impl<W: Window> App<W> {
             return;
         }
         let bar = self.window.title_bar();
-        if bar > 0 {
-            self.layout = Layout::under_title_bar(width, height, bar, &METRICS);
-            self.dirty = true;
-            return;
+        self.layout = if bar > 0 {
+            Layout::under_title_bar(width, height, bar, &METRICS)
+        } else {
+            Layout::new(
+                width,
+                height,
+                self.tabs.len(),
+                self.tabs.active_index(),
+                scroll,
+                &METRICS,
+            )
+        };
+        if self.finding.is_some() {
+            self.layout.add_find_bar(&METRICS);
         }
-        self.layout = Layout::new(
-            width,
-            height,
-            self.tabs.len(),
-            self.tabs.active_index(),
-            scroll,
-            &METRICS,
-        );
         self.dirty = true;
     }
 
@@ -620,6 +628,10 @@ impl<W: Window> App<W> {
         if target != Target::Address && self.editing.is_some() {
             self.leave_address()?;
         }
+        if target != Target::FindField && self.find_focused {
+            self.find_focused = false;
+            self.dirty = true;
+        }
         match (target, button) {
             (Target::Page, _) => match self.cover() {
                 PageCover::None => {
@@ -647,6 +659,10 @@ impl<W: Window> App<W> {
             (Target::Tab(index), Button::Left) => self.select(|tabs| tabs.activate(index))?,
             (Target::NewTab, Button::Left) => self.new_tab()?,
             (Target::Menu, Button::Left) => self.open_main_menu(),
+            (Target::FindField, Button::Left) => self.focus_find(),
+            (Target::FindPrevious, Button::Left) => self.find_step(Find::Previous)?,
+            (Target::FindNext, Button::Left) => self.find_step(Find::Next)?,
+            (Target::FindClose, Button::Left) => self.close_find(self.view())?,
             (Target::Back, Button::Left) => self.go(-1)?,
             (Target::Forward, Button::Left) => self.go(1)?,
             (Target::Reload, Button::Left) => self.reload_or_stop()?,
@@ -679,7 +695,7 @@ impl<W: Window> App<W> {
         if pressed && self.shortcut(key, modifiers)? {
             return Ok(());
         }
-        if self.finding.is_some() && self.editing.is_none() {
+        if self.find_focused && self.editing.is_none() {
             if pressed {
                 self.find_key(key, modifiers)?;
             }
@@ -731,7 +747,10 @@ impl<W: Window> App<W> {
             Key::Char('l' | 'L') if ctrl => self.edit_address()?,
             Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
             Key::Char('j' | 'J') if ctrl => self.toggle_downloads(),
-            Key::Char('f' | 'F') if ctrl => self.open_find(),
+            Key::Char('f' | 'F') if ctrl => self.open_find()?,
+            Key::Function(3) if self.finding.is_some() => {
+                self.find_step(if shift { Find::Previous } else { Find::Next })?
+            }
             Key::Function(5) => self.reload_or_stop()?,
             Key::Tab if ctrl => self.select(|tabs| tabs.cycle(if shift { -1 } else { 1 }))?,
             Key::Left if alt => self.go(-1)?,
@@ -962,10 +981,8 @@ impl<W: Window> App<W> {
         if self.page_full_screen.is_none() {
             chrome.draw_bars(&mut painter);
             chrome.draw_over_page(&mut painter, cover, progress, link);
-            if cover == PageCover::None {
-            self.draw_find(&mut painter);
-        }
-        self.draw_title_bar(&mut painter, &labels);
+            self.draw_find(&mut painter, &chrome);
+            self.draw_title_bar(&mut painter, &labels);
         }
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);

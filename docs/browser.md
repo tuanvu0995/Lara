@@ -473,7 +473,7 @@ links; the YouTube home page takes about 1 GB in the web process with the JIT of
 | Ctrl+R, F5 | reload or stop |
 | Ctrl+J | the downloads list |
 | Alt+Left, Alt+Right | back, forward |
-| Ctrl+F | find in the page: a box at the top right, found as typed, the count beside it; Enter next, Shift+Enter previous, Escape closes (`app/find.rs`) |
+| Ctrl+F | find in the page: a find bar under the toolbar (the page starts below it), found as typed, "1 of 2" beside the field, up/down and close buttons; Enter or F3 next, Shift+Enter or Shift+F3 previous, Escape closes (`app/find.rs`) |
 | Ctrl+=, Ctrl+-, Ctrl+0 | zoom the tab's page in, out, back to 100% (50% to 300%) |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 

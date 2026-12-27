@@ -146,10 +146,7 @@ impl<W: Window> App<W> {
             Item::OpenAddress => return self.edit_address(),
             Item::CloseTab => return self.close_tab(self.tabs.active_index()),
             Item::Separator => return Ok(()),
-            Item::Find => {
-                self.open_find();
-                return Ok(());
-            }
+            Item::Find => return self.open_find(),
             Item::ZoomIn => return self.zoom(1),
             Item::ZoomOut => return self.zoom(-1),
             Item::ActualSize => return self.zoom(0),
