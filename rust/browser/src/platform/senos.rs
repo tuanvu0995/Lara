@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use browser_core::event::{Button, Event, Key, Modifiers};
 
-use super::Window;
+use super::{Folder, Window};
 
 // System call numbers (include/c3os_syscall.h).
 const WIN_FD: c_long = 0x100A;
@@ -23,7 +23,10 @@ const WIN_CTL: c_long = 0x1019;
 const SETTING_GET_INT: c_long = 0x1020;
 const SBX_REQUEST: c_long = 0x1051;
 const SBX_NETWORK: c_long = 2;
+const SBX_FILES_DOCUMENTS: c_long = 0;
+const SBX_FILES_ALL: c_long = 1;
 const SBX_FILES_DOWNLOADS: c_long = 12;
+const SBX_FILES_DESKTOP: c_long = 13;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
 const SHOW_IN_FILES: c_long = 0x103F;
 const SBX_ALLOW: c_long = 1;
@@ -430,8 +433,18 @@ impl Window for SenosWindow {
     }
 
     fn may_use_downloads(&mut self) -> bool {
+        self.may_read_files(Folder::Downloads)
+    }
+
+    fn may_read_files(&mut self, folder: Folder) -> bool {
+        let permission = match folder {
+            Folder::Downloads => SBX_FILES_DOWNLOADS,
+            Folder::Documents => SBX_FILES_DOCUMENTS,
+            Folder::Desktop => SBX_FILES_DESKTOP,
+            Folder::Other => SBX_FILES_ALL,
+        };
         // SAFETY: The call takes a permission number and nothing else.
-        unsafe { call(SBX_REQUEST, [SBX_FILES_DOWNLOADS, 0, 0, 0, 0, 0]) == SBX_ALLOW }
+        unsafe { call(SBX_REQUEST, [permission, 0, 0, 0, 0, 0]) == SBX_ALLOW }
     }
 
     fn set_tabs_width(&mut self, width: i32) {

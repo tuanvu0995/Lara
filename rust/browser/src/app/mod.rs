@@ -13,7 +13,7 @@ use crate::chrome::{self, Chrome, PageCover, TabLabel};
 use crate::diagnose::{Answer, Diagnoser};
 use crate::engine::{Engine, EngineEvent, Find};
 use crate::gfx::Painter;
-use crate::platform::Window;
+use crate::platform::{Folder, Window};
 use crate::popup;
 use crate::theme::{self, METRICS, Theme};
 
@@ -339,9 +339,9 @@ impl<W: Window> App<W> {
         tab.failed = None;
         tab.load_started = Some(Instant::now());
         let view = tab.view;
-        if address::file_path(url).is_some_and(|path| in_downloads(&path)) {
-            // A page saved in Downloads: the system asks the user once, as for a download.
-            self.window.may_use_downloads();
+        if let Some(folder) = address::file_path(url).and_then(|path| folder_of(&path)) {
+            // A page on this machine: the system asks the user once for its folder, as for a download.
+            self.window.may_read_files(folder);
         }
         self.leave_address()?;
         self.engine.load(view, url)
@@ -1146,9 +1146,21 @@ fn union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
     [x, y, right - x, bottom - y]
 }
 
-/// Whether `path` is inside the user's Downloads folder.
-fn in_downloads(path: &str) -> bool {
-    std::env::var_os("HOME").is_some_and(|home| {
-        std::path::Path::new(path).starts_with(std::path::Path::new(&home).join("Downloads"))
-    })
+/// The folder whose permission reading `path` needs; none for the hidden folders at the top of home, Lara's own
+/// among them, which the system allows or refuses without asking.
+fn folder_of(path: &str) -> Option<Folder> {
+    let path = std::path::Path::new(path);
+    let Some(home) = std::env::var_os("HOME") else {
+        return Some(Folder::Other);
+    };
+    let Ok(inside) = path.strip_prefix(&home) else {
+        return Some(Folder::Other);
+    };
+    match inside.iter().next().and_then(|part| part.to_str()) {
+        Some("Downloads") => Some(Folder::Downloads),
+        Some("Documents") => Some(Folder::Documents),
+        Some("Desktop") => Some(Folder::Desktop),
+        Some(name) if name.starts_with('.') => None,
+        _ => Some(Folder::Other),
+    }
 }

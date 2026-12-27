@@ -56,6 +56,10 @@ pub trait Window {
     fn may_use_downloads(&mut self) -> bool {
         true
     }
+    /// May the app read files in `folder`? The system may ask the user, once.
+    fn may_read_files(&mut self, _folder: Folder) -> bool {
+        true
+    }
     /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
     fn set_menus(&mut self, _spec: &str) {}
     /// Opens the system's file manager at `path`'s folder with it selected; false if the system refused. Only
@@ -63,4 +67,14 @@ pub trait Window {
     fn show_in_files(&mut self, _path: &std::path::Path) -> bool {
         false
     }
+}
+
+/// A folder the system gives an app only with the user's leave (MeoOS docs/sandbox-design.md, paths).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folder {
+    Downloads,
+    Documents,
+    Desktop,
+    /// Anywhere else outside the app's own folder: "All files".
+    Other,
 }

@@ -25,11 +25,16 @@ use platform::Window;
 type Error = Box<dyn std::error::Error>;
 
 /// What the app asks SenOS for (docs/sandbox-design.md, "Manifest"): the `c3os` note with version 1, size 16
-/// and the request bits of Network (2), Clipboard (3) and Downloads (12). Its engine runs as the same app.
+/// and the request bits of Documents (0), All files (1), Network (2), Clipboard (3), Downloads (12) and Desktop (13).
+/// Its engine runs as the same app. The folders are asked for only when the user opens a `file://` page in one.
 #[cfg(feature = "senos")]
 #[used]
 #[unsafe(link_section = ".note.c3os")]
-static MANIFEST: [u32; 9] = [5, 16, 1, u32::from_le_bytes(*b"c3os"), 0, 1 | 16 << 16, 1 << 2 | 1 << 3 | 1 << 12, 0, 0];
+static MANIFEST: [u32; 9] = [5, 16, 1, C3OS, 0, 1 | 16 << 16, REQUESTS, 0, 0];
+#[cfg(feature = "senos")]
+const C3OS: u32 = u32::from_le_bytes(*b"c3os");
+#[cfg(feature = "senos")]
+const REQUESTS: u32 = 1 | 1 << 1 | 1 << 2 | 1 << 3 | 1 << 12 | 1 << 13;
 
 const DEFAULT_ENGINE: &str = "/data/apps/lara/libexec/lara-web";
 /// The content of the design's 720x460 window: the window system draws a title bar of 26 px above it and a
