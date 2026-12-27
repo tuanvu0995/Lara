@@ -631,22 +631,29 @@ Tried and left: the system's malloc
 before with 1 GB or 3 GB of memory alike; the 150 MB of texture caches was found by counting allocations by caller.
 Some starts took up to 9 s while the Linux machine running QEMU was busy with other work; those were left out.
 
-## GPU drawing (test only)
+## GPU drawing
 
-Software drawing (softpipe compositing, Skia painting on the CPU) stays the default. A test build can draw with
-Mesa Zink, OpenGL ES on the Vulkan driver of the library package `meo-vulkan`:
+A `GPU=1` build can draw with Mesa Zink, OpenGL ES on the Vulkan driver of the library package `meo-vulkan`.
+Software drawing (softpipe compositing, Skia painting on the CPU) is the automatic fallback: no GPU, the GPU
+refused, or a GPU that fails or hangs while a page is open. For now only in a VM; the PC waits for its GPU audit.
 
 - `GPU=1 tools/browser-senos.sh <out>` builds the window with the `gpu` feature, which adds the `gpu` permission
-  (bit 20) to the manifest. Without that build the web process never gets the device.
+  (bit 20) to the manifest. Without that build the web process never gets the device. MeoOS grants `gpu` on
+  declaration, without asking, so a `GPU=1` build gives the web process (which runs code from the internet) the
+  device; Vu allowed this on 27/12. `sandbox deny lara gpu` takes it away again.
 - `lara --gpu` (compositing on Zink, Skia still on the CPU) or `lara --gpu-paint` (both on the GPU), or
   `LARA_GPU=compositor|paint`.
 - The window asks for Zink only when `/dev/gpu0` opens and `meo-vulkan`'s loader, ICD and `libdrm.so.2` are there.
   `lara-web` then makes a surfaceless EGL context before WebKit starts the web process and checks that
-  `GL_RENDERER` names zink; if anything fails it switches the environment back to softpipe and CPU painting, so a
-  page is never blank.
+  `GL_RENDERER` names zink; if anything fails it switches the environment back to softpipe and CPU painting (and takes
+  `meo-vulkan` out of `LD_LIBRARY_PATH`), so a page is never blank.
+- When a web process dies while the GPU is in use (a lost device, or one that hangs: MeoOS stops the process within
+  about 4-8 s), the tab shows "This page stopped" and `lara-web` switches the same way, so the reload and every
+  later tab draw in software. Once switched it stays so until Lara is restarted.
 - `meo-vulkan`'s `libdrm.so.2` is preloaded so that Mesa and the Vulkan driver use the same one;
   `liblara-drm-bridge.so` (`web/lara-web/drm-bridge.c`, built by `tools/lara-web.sh`) adds weak stand-ins for the
-  libdrm functions it lacks. `tools/patches/mesa-surfaceless-zink-fallback.patch` lets surfaceless EGL use Zink
+  libdrm functions it lacks. They are for the test build only (`drmDevicesEqual` and `drmGetNodeTypeFromFd`
+  answer without looking) and go once `meo-vulkan`'s `libdrm.so.2` has those functions. `tools/patches/mesa-surfaceless-zink-fallback.patch` lets surfaceless EGL use Zink
   without DMA-BUF export, which Venus does not have.
 
 Measured on ARM64 QEMU with Venus (MeoOS `eb917eb3`, 4 cores, window 1200x740, Mac host with Mesa KosmicKrisp as
@@ -660,8 +667,13 @@ its Vulkan driver; median of 2-3 runs of 6 s):
 | memory used, 1 tab | 231 MB | 216 MB | 218 MB |
 | memory used, 5 tabs | 357 MB | 335 MB | 345 MB |
 
+Checked the same way: with no GPU device and with `gpu` denied the page draws in software, the same pixels as a
+software build except the pointer; with Zink and GPU painting the same page differs only by anti-aliasing at
+rounded corners and in text. With the host's GPU process killed or stopped in the middle of an animated page, the
+page stopped, and Reload drew it in software while the GPU was still stopped.
+
 The frame is still read back through the CPU into shared memory. Not tried: Intel ANV on the PC, the GBM
-platform. Opening the GPU to the web process (which runs code from the internet) is not decided.
+platform.
 
 ## Not done
 

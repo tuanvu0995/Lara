@@ -147,7 +147,9 @@ static gboolean on_tls_failed(WebKitWebView *web, const char *uri, GTlsCertifica
 static void on_crashed(WebKitWebView *web, WebKitWebProcessTerminationReason reason, struct view *view)
 {
     (void)web;
-    (void)reason;
+    /* A web process that dies while drawing on the GPU may have been killed by a lost or hung device: later web
+     * processes (this view's reload, new tabs) draw in software. A no-op when the GPU is not in use. */
+    if (reason == WEBKIT_WEB_PROCESS_CRASHED) lara_use_software_drawing("a web process stopped while using the GPU");
     lara_send(LARA_CRASHED, view->id, 0, 0, 0, 0, NULL, -1);
 }
 

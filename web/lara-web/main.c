@@ -116,6 +116,33 @@ static void use_library_package(const char *cache)
 /* When GPU rendering was requested (LARA_GPU_REQUESTED=1), verify surfaceless EGL + Zink before WebKit spawns
  * WPEWebProcess. Any failure (missing device/permission, Vulkan driver failure, or silent fallback to softpipe)
  * switches the inherited environment back to softpipe + CPU Skia so a page never comes up blank. */
+/* Switch the environment that later web processes start with to software drawing: softpipe compositing, Skia
+ * painting on the CPU, and none of meo-vulkan's libraries. Used when the Zink probe fails and when a web process
+ * dies while the GPU is in use, so that a failing or hung GPU costs one reload, not every page. */
+void lara_use_software_drawing(const char *reason)
+{
+    if (!g_getenv("LARA_GPU_REQUESTED")) return;
+    g_printerr("lara-web: %s; falling back to softpipe + CPU painting\n", reason);
+    unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
+    unsetenv("VK_DRIVER_FILES");
+    unsetenv("LD_PRELOAD");
+    unsetenv("LARA_GPU_REQUESTED");
+    setenv("GALLIUM_DRIVER", "softpipe", 1);
+    setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 1);
+    /* The web process must not load meo-vulkan's libraries either: drop that folder from the path list */
+    const char *path = g_getenv("LD_LIBRARY_PATH");
+    if (path) {
+        g_auto(GStrv) parts = g_strsplit(path, ":", -1);
+        g_autoptr(GString) kept = g_string_new(NULL);
+        for (char **part = parts; *part; part++) {
+            if (!**part || g_str_has_prefix(*part, "/data/apps/meo-vulkan/")) continue;
+            if (kept->len) g_string_append_c(kept, ':');
+            g_string_append(kept, *part);
+        }
+        setenv("LD_LIBRARY_PATH", kept->str, 1);
+    }
+}
+
 static void probe_zink_or_fallback(void)
 {
     if (!g_getenv("LARA_GPU_REQUESTED")) return;
@@ -171,13 +198,8 @@ done:
     if (egl) dlclose(egl);
 
     if (reason) {
-        g_printerr("lara-web: Zink unavailable (%s); falling back to softpipe + CPU painting\n", reason);
-        unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
-        unsetenv("VK_DRIVER_FILES");
-        unsetenv("LD_PRELOAD");
-        unsetenv("LARA_GPU_REQUESTED");
-        setenv("GALLIUM_DRIVER", "softpipe", 1);
-        setenv("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1", 1);
+        g_autofree char *why = g_strdup_printf("Zink unavailable (%s)", reason);
+        lara_use_software_drawing(why);
     }
 }
 
