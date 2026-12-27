@@ -37,7 +37,7 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
 | `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
 | `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`display.c`), the web views (`views.c`), `main.c` |
-| `rust/browser/lara.txt` | the app icon, as `tools/c3pkg.py icon` reads it |
+| `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as `tools/c3pkg.py` reads it |
 
 ## Protocol between `lara` and `lara-web`
 
@@ -182,7 +182,7 @@ stays small for who does not browse, and a second web app adds little.
 | Package | Content |
 |---|---|
 | `webkit` (the engine) | `libWPEWebKit` and its processes, GLib, ICU, Mesa (without LLVM), GStreamer and its plugins (with the plugin registry built beforehand), TLS, fonts, certificates |
-| `lara` | `app.elf` (the window), `libexec/lara-web`, the icon (`rust/browser/lara.txt`) |
+| `lara` | `app.elf` (the window), `libexec/lara-web`, the icon (`rust/browser/lara.png`) |
 
 `lara-web` belongs to Lara, not to the engine: it is Lara's side of the protocol. A web view interface for other
 apps is later work.
