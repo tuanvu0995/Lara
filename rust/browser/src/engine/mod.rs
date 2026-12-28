@@ -400,9 +400,15 @@ impl Engine {
         self.send(Command::Go, view, [delta, 0, 0, 0], "")
     }
 
+    /// Loads the page again. After a failed load WebKit still has the page before it, or none: its reload would
+    /// bring that one back, or do nothing. So the address that failed is asked for instead.
     pub fn reload(&mut self, view: u64) -> Result<(), Error> {
         if let Some(state) = self.views.get_mut(&view) {
             state.crashed = false;
+            if state.failure.is_some() && !state.url.is_empty() {
+                let url = state.url.clone();
+                return self.load(view, &url);
+            }
         }
         self.send(Command::Reload, view, [0; 4], "")
     }
