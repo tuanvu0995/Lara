@@ -7,6 +7,7 @@ struct view {
     uint32_t id;
     WebKitWebView *web;
     gboolean finding;       /* the find controller's signals are connected */
+    gboolean on_gpu;        /* made while pages draw on the GPU, and not yet loaded again without it */
 };
 
 struct download {
@@ -146,10 +147,19 @@ static gboolean on_tls_failed(WebKitWebView *web, const char *uri, GTlsCertifica
 
 static void on_crashed(WebKitWebView *web, WebKitWebProcessTerminationReason reason, struct view *view)
 {
-    (void)web;
     /* A web process that dies while drawing on the GPU may have been killed by a lost or hung device: later web
-     * processes (this view's reload, new tabs) draw in software. A no-op when the GPU is not in use. */
-    if (reason == WEBKIT_WEB_PROCESS_CRASHED) lara_use_software_drawing("a web process stopped while using the GPU");
+     * processes draw in software, and each view that was on the GPU loads its page again, once. By its address, not
+     * as a reload, which could send a form a second time. */
+    if (reason == WEBKIT_WEB_PROCESS_CRASHED && view->on_gpu) {
+        lara_use_software_drawing("a web process stopped while using the GPU");
+        view->on_gpu = FALSE;
+        const char *uri = webkit_web_view_get_uri(web);
+        if (uri && *uri) {
+            g_autofree char *page = g_strdup(uri);
+            webkit_web_view_load_uri(web, page);
+            return;
+        }
+    }
     lara_send(LARA_CRASHED, view->id, 0, 0, 0, 0, NULL, -1);
 }
 
@@ -272,6 +282,7 @@ static void view_free(gpointer data)
 static struct view *view_new(uint32_t id, WebKitWebView *related)
 {
     struct view *view = g_new0(struct view, 1);
+    view->on_gpu = lara_uses_gpu();
     view->id = id;
     view->web = related ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings, NULL)
                         : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session,

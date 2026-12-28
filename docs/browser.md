@@ -645,6 +645,10 @@ refused, or a GPU that fails or hangs while a page is open. For now only in a VM
   (bit 20) to the manifest. Without that build the web process never gets the device. MeoOS grants `gpu` on
   declaration, without asking, so a `GPU=1` build gives the web process (which runs code from the internet) the
   device; Vu allowed this on 27/12. `sandbox deny lara gpu` takes it away again.
+- Settings > "Use graphics card" (off at first, only in a `GPU=1` build) makes every start draw as `lara --gpu`
+  does, from the next start on. When a start is to draw in software, Lara gives the device up (`C3_drop_gpu`)
+  before it starts the engine, so web processes cannot open it. They still can after a fallback from the GPU, and
+  on a MeoOS without that call.
 - `lara --gpu` (compositing on Zink, Skia still on the CPU) or `lara --gpu-paint` (both on the GPU), or
   `LARA_GPU=compositor|paint`.
 - The window asks for Zink only when `/dev/gpu0` opens and `meo-vulkan`'s loader, ICD and `libdrm.so.2` are there.
@@ -653,8 +657,9 @@ refused, or a GPU that fails or hangs while a page is open. For now only in a VM
   fails, crashes or takes longer than 5 s it is killed, and `lara-web` switches the environment back to softpipe and
   CPU painting (and takes `meo-vulkan` out of `LD_LIBRARY_PATH`), so a GPU that hangs never keeps Lara from opening.
 - When a web process dies while the GPU is in use (a lost device, or one that hangs: MeoOS stops the process within
-  about 4-8 s), the tab shows "This page stopped" and `lara-web` switches the same way, so the reload and every
-  later tab draw in software. Once switched it stays so until Lara is restarted.
+  about 4-8 s), `lara-web` switches the same way and loads the page again by its address, once per tab, so it and
+  every later tab draw in software. What was typed into the page is lost. Once switched it stays so until Lara is
+  restarted.
 - `meo-vulkan`'s `libdrm.so.2` is preloaded so that Mesa and the Vulkan driver use the same one;
   `liblara-drm-bridge.so` (`web/lara-web/drm-bridge.c`, built by `tools/lara-web.sh`) adds weak stand-ins for the
   libdrm functions it lacks. They are for the test build only (`drmDevicesEqual` and `drmGetNodeTypeFromFd`

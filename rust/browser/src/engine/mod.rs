@@ -163,6 +163,16 @@ fn gpu_device_available() -> bool {
     true
 }
 
+/// Without GPU drawing neither this process nor the engine, which runs code from the internet, needs `/dev/gpu0`:
+/// `C3_drop_gpu` takes it away from both until Lara is started again. A MeoOS without the call refuses it, and all
+/// stays as it was.
+#[cfg(feature = "gpu")]
+fn give_up_gpu() {
+    const DROP_GPU: libc::c_long = 0x100D;
+    // SAFETY: The call takes no arguments and touches no memory of ours.
+    unsafe { libc::syscall(DROP_GPU) };
+}
+
 impl Engine {
     /// Starts the program at `path` as the engine.
     pub fn start(path: &str, graphics: Graphics) -> Result<Self, Error> {
@@ -187,6 +197,10 @@ impl Engine {
         let use_gpu = graphics != Graphics::Software && gpu_device_available();
         #[cfg(not(feature = "senos"))]
         let _ = (base_libs, graphics);
+        #[cfg(feature = "gpu")]
+        if !use_gpu {
+            give_up_gpu();
+        }
 
         let mut env_entries: Vec<(&str, &str)> = Vec::new();
         #[cfg(feature = "senos")]

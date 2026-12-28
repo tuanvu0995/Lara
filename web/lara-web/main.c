@@ -123,12 +123,14 @@ static void use_library_package(const char *cache)
     g_setenv("WPE_SHELL_MEDIA_DISK_CACHE_PATH", media, FALSE);
 }
 
+gboolean lara_uses_gpu(void) { return g_getenv("LARA_GPU_REQUESTED") != NULL; }
+
 /* Switch the environment that later web processes start with to software drawing: softpipe compositing, Skia
  * painting on the CPU, and none of meo-vulkan's libraries. Used when the GPU check fails and when a web process
  * dies while the GPU is in use, so that a failing or hung GPU costs one reload, not every page. */
 void lara_use_software_drawing(const char *reason)
 {
-    if (!g_getenv("LARA_GPU_REQUESTED")) return;
+    if (!lara_uses_gpu()) return;
     g_printerr("lara-web: %s; falling back to softpipe + CPU painting\n", reason);
     unsetenv("MESA_LOADER_DRIVER_OVERRIDE");
     unsetenv("VK_DRIVER_FILES");
@@ -224,7 +226,7 @@ failed:
  * costs Lara a few seconds and nothing else. One that not even SIGKILL ends is left behind. */
 static void check_gpu_or_fall_back(char *program)
 {
-    if (!g_getenv("LARA_GPU_REQUESTED")) return;
+    if (!lara_uses_gpu()) return;
     char *arguments[] = { program, (char *)GPU_CHECK, NULL };
     pid_t child;
     if (posix_spawn(&child, program, NULL, NULL, arguments, environ)) {

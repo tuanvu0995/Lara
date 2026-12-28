@@ -70,6 +70,8 @@ fn run() -> Result<(), Error> {
     let mut graphics = match std::env::var("LARA_GPU").as_deref() {
         Ok("compositor") => engine::Graphics::GpuCompositor,
         Ok("paint") => engine::Graphics::GpuPaint,
+        // The switch in Settings: what a start from the dock goes by.
+        _ if app::settings::HAS_GPU && app::settings::Store::open().settings().gpu => engine::Graphics::GpuCompositor,
         _ => engine::Graphics::Software,
     };
     let mut arguments = std::env::args().skip(1);

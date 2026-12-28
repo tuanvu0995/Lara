@@ -12,6 +12,9 @@ use browser_core::settings::{Panel, Settings};
 use super::{App, Error, Tab};
 use crate::platform::Window;
 
+/// Whether this build may use the graphics card: only then is there a switch for it.
+pub const HAS_GPU: bool = cfg!(feature = "gpu");
+
 /// The most tabs that are reopened.
 const REOPEN_MAX: usize = 50;
 
@@ -108,7 +111,7 @@ impl<W: Window> App<W> {
 
     /// A press on the Settings tab.
     pub(super) fn settings_press(&mut self, x: i32, y: i32) {
-        let panel = Panel::new(self.layout.page);
+        let panel = Panel::new(self.layout.page, HAS_GPU);
         if panel.search.contains(x, y) {
             let below = panel.search.y + panel.search.h + 1;
             let right = panel.search.x + panel.search.w;
@@ -124,6 +127,9 @@ impl<W: Window> App<W> {
                 self.store.remove("tabs");
                 self.saved_tabs.clear();
             }
+            self.save_settings();
+        } else if panel.gpu.is_some_and(|(_, switch)| switch.contains(x, y)) {
+            self.settings.gpu = !self.settings.gpu;
             self.save_settings();
         }
     }

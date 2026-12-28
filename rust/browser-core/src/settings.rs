@@ -8,6 +8,8 @@ pub struct Settings {
     pub search: Engine,
     /// Open the tabs of the last run at start.
     pub reopen: bool,
+    /// Draw pages with the graphics card, from the next start on.
+    pub gpu: bool,
 }
 
 impl Settings {
@@ -28,6 +30,7 @@ impl Settings {
                     }
                 }
                 ("reopen", value) => settings.reopen = value == "on",
+                ("gpu", value) => settings.gpu = value == "on",
                 _ => {}
             }
         }
@@ -35,8 +38,13 @@ impl Settings {
     }
 
     pub fn to_text(self) -> String {
-        let reopen = if self.reopen { "on" } else { "off" };
-        format!("search = {}\nreopen = {reopen}\n", self.search.name())
+        let word = |on| if on { "on" } else { "off" };
+        format!(
+            "search = {}\nreopen = {}\ngpu = {}\n",
+            self.search.name(),
+            word(self.reopen),
+            word(self.gpu)
+        )
     }
 }
 
@@ -62,10 +70,12 @@ pub struct Panel {
     pub reopen_row: Rect,
     /// The switch that reopens the tabs.
     pub reopen: Rect,
+    /// The row of the graphics card and its switch, in a build that can use one.
+    pub gpu: Option<(Rect, Rect)>,
 }
 
 impl Panel {
-    pub fn new(page: Rect) -> Self {
+    pub fn new(page: Rect, has_gpu: bool) -> Self {
         let (x, w) = (page.x + INSET, (page.w - 2 * INSET).max(0));
         let legend = Rect {
             x: x + INSET,
@@ -77,7 +87,7 @@ impl Panel {
             x,
             y: legend.y + LEGEND_H / 2,
             w,
-            h: ROWS_TOP + 2 * ROW_H + ROWS_BOTTOM,
+            h: ROWS_TOP + (2 + i32::from(has_gpu)) * ROW_H + ROWS_BOTTOM,
         };
         let row = |index: i32| Rect {
             x: x + INSET + 1,
@@ -98,6 +108,7 @@ impl Panel {
             search: at_end(row(0), CHOICE_W, CHOICE_H),
             reopen_row: row(1),
             reopen: at_end(row(1), SWITCH_W, SWITCH_H),
+            gpu: has_gpu.then(|| (row(2), at_end(row(2), SWITCH_W, SWITCH_H))),
         }
     }
 }
@@ -113,6 +124,7 @@ mod tests {
         let chosen = Settings {
             search: Engine::Google,
             reopen: true,
+            gpu: true,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
         assert_eq!(Settings::parse(""), Settings::default());
@@ -120,24 +132,33 @@ mod tests {
             Settings::parse("search=google\nreopen\ncolor = red"),
             Settings {
                 search: Engine::Google,
-                reopen: false
+                reopen: false,
+                gpu: false
             }
         );
+        assert!(!Settings::parse("gpu = yes").gpu);
         assert_eq!(Settings::parse("search = Other").search, Engine::DuckDuckGo);
     }
 
     #[test]
     fn controls_stand_at_the_end_of_their_rows() {
-        let panel = Panel::new(Rect {
+        let page = Rect {
             x: 0,
             y: 52,
             w: 718,
             h: 381,
-        });
+        };
+        let panel = Panel::new(page, false);
         assert_eq!((panel.legend.y, panel.frame.y, panel.frame.h), (61, 70, 67));
         assert_eq!((panel.search_row.y, panel.reopen_row.y), (82, 106));
         assert_eq!(panel.search.x + panel.search.w, 701);
         assert_eq!(panel.reopen.y, panel.search.y + 26);
         assert!(panel.frame.y + panel.frame.h > panel.reopen_row.y + panel.reopen_row.h);
+        assert_eq!(panel.gpu, None);
+
+        let taller = Panel::new(page, true);
+        let (row, switch) = taller.gpu.unwrap();
+        assert_eq!((taller.frame.h, row.y), (91, 130));
+        assert_eq!((switch.x, switch.y), (panel.reopen.x, panel.reopen.y + 24));
     }
 }

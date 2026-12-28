@@ -7,6 +7,7 @@ use browser_core::load_error::{self, Reason};
 use browser_core::settings::{Panel, Settings};
 use browser_core::text::fit;
 
+use crate::app::settings::HAS_GPU;
 use crate::gfx::{self, BODY, BOLD, Painter, SMALL};
 use crate::theme::{self, Theme};
 
@@ -379,10 +380,10 @@ impl Chrome<'_> {
         }
     }
 
-    /// The Settings tab: one panel of two rows.
+    /// The Settings tab: one panel.
     fn draw_settings(&self, painter: &mut Painter<'_>) {
         let (t, page) = (self.theme, self.layout.page);
-        let panel = Panel::new(page);
+        let panel = Panel::new(page, HAS_GPU);
         painter.fill(page, t.bg);
         painter.ring(panel.frame, 0, theme::METRICS.border, t.line);
         let name = "General";
@@ -411,8 +412,18 @@ impl Chrome<'_> {
         painter.text(SMALL, arrow, inner.y, inner.h, "v", t.dim);
         let row = panel.reopen_row;
         painter.text(BODY, row.x, row.y, row.h, "Reopen tabs at start", t.text);
-        let switch = panel.reopen;
-        let on = self.settings.reopen;
+        self.draw_switch(painter, panel.reopen, self.settings.reopen);
+        if let Some((row, switch)) = panel.gpu {
+            let name = "Use graphics card";
+            painter.text(BODY, row.x, row.y, row.h, name, t.text);
+            let note = row.x + name.len() as i32 * gfx::advance(BODY) + theme::SP2;
+            painter.text(SMALL, note, row.y, row.h, "from the next start", t.dim);
+            self.draw_switch(painter, switch, self.settings.gpu);
+        }
+    }
+
+    fn draw_switch(&self, painter: &mut Painter<'_>, switch: Rect, on: bool) {
+        let t = self.theme;
         let (fill, border) = if on {
             (theme::PINK, theme::PINK)
         } else {

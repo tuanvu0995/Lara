@@ -19,6 +19,7 @@ void lara_view_frame_done(WPEView *view);
 void lara_clipboard_set(WPEDisplay *display, const char *text);
 
 /* views.c */
+gboolean lara_uses_gpu(void);
 void lara_use_software_drawing(const char *reason);
 void lara_views_init(WPEDisplay *display, const char *data_dir, const char *cache_dir);
 void lara_views_handle(const struct lara_header *header, const char *text);

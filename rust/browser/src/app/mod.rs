@@ -24,7 +24,7 @@ mod clipboard;
 mod downloads;
 mod find;
 mod menus;
-mod settings;
+pub mod settings;
 mod title_bar;
 mod top_menus;
 
