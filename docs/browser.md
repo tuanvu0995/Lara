@@ -211,10 +211,24 @@ usable GPU draws slowly rather than getting LLVM. The plan:
 2. Until applications can use the GPU, and on a computer without a usable one, WebKit draws with `softpipe`.
 3. Later WebKit, and only WebKit, gets OpenGL ES through Mesa's Zink on Vulkan.
 
-**Our patch of softpipe** (`tools/patches/mesa-softpipe-lazy-tex-cache.patch`, applied by `tools/lara-mesa.sh`): a
+**Our patches of softpipe**. The first (`tools/patches/mesa-softpipe-lazy-tex-cache.patch`, applied by `tools/lara-mesa.sh`): a
 softpipe context made all its 192 texture caches at once and touched about 12 MiB of them; WebKit's web process makes
 about 12 contexts even for an empty page, so 150 MiB of every tab was those caches. The patch makes a cache when a
 texture is first bound to its slot. See [Memory and start](#memory-and-start).
+
+The second (`tools/patches/mesa-softpipe-copy-quads.patch`) is for scrolling. In the scroll test nearly all pixels came
+from shaders that only copy a texel, opaque or blended with `ONE, ONE_MINUS_SRC_ALPHA`, and softpipe ran its shader
+interpreter for each of them. The patch draws these directly, with the arithmetic of the general path; every other state
+(another filter, wrap mode, blend, depth or alpha test, colour mask, perspective) still takes the general path. 60
+scenes of random textures, sizes, blends, clips and distortions gave the same bytes with and without it on ARM64 and x86-64. One
+page scrolled in a MeoOS virtual machine (ARM64, 6 cores, 1920x1080, softpipe, 2026-12-28), display server frames a second:
+
+| Interface size | Before | After |
+|---|---|---|
+| 125 % | 25 | 56 |
+| 100 % | 18 | 53 |
+
+It does nothing for drawing on the graphics card.
 
 **To measure on MeoOS, later:** that WebKit starts on `softpipe` at all, and how page drawing, scrolling and YouTube compare with
 `llvmpipe` (`GALLIUM_DRIVER=softpipe`), which all measurements above used. The comparison does not reopen the

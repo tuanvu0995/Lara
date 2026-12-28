@@ -7,6 +7,7 @@ Lara builds on, where it comes from, under which licence, and every change we ma
 
 | What | Licence | Note |
 |---|---|---|
+| `tools/patches/mesa-softpipe-copy-quads.patch` | MIT (Mesa's licence) | our patch of Mesa, see below |
 | `tools/patches/mesa-softpipe-lazy-tex-cache.patch` | MIT (Mesa's licence) | our patch of Mesa, see below |
 | `tools/patches/mesa-surfaceless-zink-fallback.patch` | MIT (Mesa's licence) | our patch of Mesa, see below |
 
@@ -43,7 +44,8 @@ AGPL 3.0 or later; Lara's sources stay under the LGPL.
 
 **Mesa**: `tools/patches/mesa-softpipe-lazy-tex-cache.patch` makes softpipe create a texture cache when a texture
 is first bound to its slot, instead of all 192 when a context is made; WebKit's web process makes about 12
-contexts, so this was about 150 MiB of every tab. `tools/patches/mesa-surfaceless-zink-fallback.patch` lets EGL
+contexts, so this was about 150 MiB of every tab. `tools/patches/mesa-softpipe-copy-quads.patch` draws surfaces that
+only copy a texture without softpipe's shader interpreter. `tools/patches/mesa-surfaceless-zink-fallback.patch` lets EGL
 without a window system use Zink on a Vulkan driver that cannot share memory by file descriptor.
 `tools/lara-mesa.sh` builds Mesa without LLVM.
 
