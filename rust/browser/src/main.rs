@@ -91,6 +91,7 @@ fn run() -> Result<(), Error> {
     if follows_system {
         app.follow_system_theme();
     }
+    app.open_handed_links()?;
     app.run()
 }
 

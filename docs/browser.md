@@ -508,6 +508,12 @@ ones. A finished download's button opens Files at it with it selected (MeoOS's `
 file open, never its path, and only right after a click; Linux has no such call, so the button does nothing there).
 Not there: pausing, clearing the list.
 
+**Links from other apps** (MeoOS only). The package declares `accepts = open text/uri-list`, so an app such as Mail
+can hand over a link with `handoff_send` (MeoOS docs/handoff.md). It opens in a new tab, or in the current one if that
+is a new tab nobody used; a page in full screen leaves it first. Links are taken at start and while the browser runs.
+The sender is not trusted: only the first address of the list is used, only `http` and `https`, at most 8 KB.
+Anything else is dropped without a message.
+
 **Settings** (a tab, from the menu button). One panel, "General":
 
 | Row | Effect |

@@ -33,6 +33,7 @@ version = 0.1.0
 icon = icon.png
 depends = webkit:$abi >= $version
 jit = webkit:libexec/wpewebprocess
+accepts = open text/uri-list
 CONF
 python3 "$c3pkg" build --key "$key" --conf "$work/lara.conf" --elf "$elf" --files "$work/lara" --arch "$arch" \
     -o "$out/lara.c3pkg"
