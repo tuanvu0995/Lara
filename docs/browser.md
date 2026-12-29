@@ -57,7 +57,7 @@ neither side waits for the other.
 | `LOAD`, `GO`, `RELOAD`, `STOP` | navigation |
 | `POINTER`, `SCROLL`, `KEY` | input, in the page area's coordinates; keys as X keysyms |
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
-| `FRAME_DONE` | the last picture is on screen: the next may be written |
+| `FRAME_DONE` | the last picture was taken over: the surface may be written again |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
 | `ZOOM` | the page's size in percent |
 | `FIND` | find a text, the next or previous match, or stop |
@@ -83,8 +83,10 @@ neither side waits for the other.
 
 Rules:
 
-- **One picture at a time.** After `FRAME`, `lara-web` does not touch the surface until `FRAME_DONE`, and only
-  then tells WebKit that the frame was shown. A slow window therefore slows the page down instead of queueing.
+- **One picture in the surface, one frame ahead.** After `FRAME`, `lara-web` does not touch the surface until
+  `FRAME_DONE`. WebKit may draw the next frame as soon as the last one is copied into the surface; that frame waits in
+  `lara-web` for `FRAME_DONE`, and WebKit draws no further one before it is copied. A slow window therefore slows the
+  page down instead of queueing; what is on screen can be one frame older than without this.
 - **`lara-web` is not trusted by `lara`** more than a web page deserves: sizes are checked against the file's size
   before it is mapped, texts are cut to their limits, a view number that does not exist is ignored.
 - **Questions of a page** (alert, confirm, prompt, permission, file chooser, password of a server, `<select>`
@@ -659,13 +661,14 @@ refused, or a GPU that fails or hangs while a page is open. For now only in a VM
   (bit 20) to the manifest. Without that build the web process never gets the device. MeoOS grants `gpu` on
   declaration, without asking, so a `GPU=1` build gives the web process (which runs code from the internet) the
   device; Vu allowed this on 27/12. `sandbox deny lara gpu` takes it away again.
-- Settings > "Use graphics card" (off at first, only in a `GPU=1` build) makes every start draw as `lara --gpu`
-  does, from the next start on. When a start is to draw in software, Lara gives the device up (`C3_drop_gpu`)
-  before it starts the engine, so web processes cannot open it. They still can after a fallback from the GPU, and
-  on a MeoOS without that call.
+- Settings > "Use graphics card" (off at first, only in a `GPU=1` build) makes every start draw as
+  `lara --gpu-paint` does, from the next start on. When a start is to draw in software, Lara gives the device up
+  (`C3_drop_gpu`) before it starts the engine, so web processes cannot open it. They still can after a fallback from
+  the GPU, and on a MeoOS without that call.
 - `lara --gpu` (compositing on Zink, Skia still on the CPU) or `lara --gpu-paint` (both on the GPU), or
   `LARA_GPU=compositor|paint`.
-- The window asks for Zink only when `/dev/gpu0` opens and `meo-vulkan`'s loader, ICD and `libdrm.so.2` are there.
+- The window asks for Zink only when `meo-vulkan`'s loader, ICD and `libdrm.so.2` are there and `/dev/gpu0` opens or
+  refuses this program (EACCES): MeoOS may let only `lara-web` and the web process open it (`gpuaccess on lara`).
   `lara-web` then starts itself once more as `lara-web --check-gpu`, before WebKit starts the web process: that makes a
   surfaceless EGL context, checks that `GL_RENDERER` names zink, fills a small picture and reads it back. If it
   fails, crashes or takes longer than 5 s it is killed, and `lara-web` switches the environment back to softpipe and

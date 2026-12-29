@@ -1,7 +1,9 @@
 /* The WPE platform of lara-web. WebKit draws each frame into a buffer and hands it to render_buffer(); what
- * changed is copied into memory shared with lara. WebKit is told that the frame was shown only when lara says so
- * (LARA_FRAME_DONE), which holds the next one back and keeps lara from reading a picture that is being written. */
+ * changed is copied into memory shared with lara. Once it is copied WebKit may draw the next frame, while lara still
+ * takes this one over. That next frame waits here until lara answers (LARA_FRAME_DONE), which keeps lara from reading
+ * a picture that is being written and holds WebKit to one frame ahead. */
 #define _GNU_SOURCE
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -36,7 +38,10 @@ struct _LaraView {
     uint8_t *pixels;          /* width * height * 4 bytes shared with lara, NULL before the first size */
     int width, height;
     gboolean fresh;           /* the surface holds nothing yet: the whole frame is copied */
-    WPEBuffer *pending;       /* rendered, not yet acknowledged */
+    gboolean unanswered;      /* lara has not answered the last LARA_FRAME: the surface is not to be written */
+    WPEBuffer *waiting;       /* rendered meanwhile, copied at the answer; NULL: none */
+    WPERectangle *damage;     /* what changed in `waiting`: n_damage rectangles, none: everything */
+    guint n_damage;
 };
 
 G_DEFINE_FINAL_TYPE(LaraView, lara_view, WPE_TYPE_VIEW)
@@ -90,10 +95,53 @@ static void copy_rect(LaraView *view, const uint8_t *from, size_t stride, const 
     *changed = (WPERectangle){ x, y, right - x, bottom - y };
 }
 
-static gboolean lara_view_render_buffer(WPEView *wpe_view, WPEBuffer *buffer, const WPERectangle *damage,
-                                        guint n_damage, GError **error)
+#ifdef LARA_FRAME_LOG
+/* For measuring only (-DLARA_FRAME_LOG): one line a second of drawing in <app data>/cache/frames.txt. Mean and longest
+ * times in us: `gap` between two frames sent to lara, `engine` from WebKit's leave to draw to its next frame (layout,
+ * drawing, reading back), `wait` of a finished frame for lara's answer, `copy`, `answer` from LARA_FRAME to it. */
+enum { GAP, ENGINE, WAIT, COPY, ANSWER, TIMES };
+static struct { gint64 sum, max; int n; } times[TIMES];
+static gint64 log_start, last_sent, last_leave, last_ready;
+static int late;
+
+static void time_add(int kind, gint64 from, gint64 to)
 {
-    LaraView *view = LARA_VIEW(wpe_view);
+    if (!from || to - from > 200000) return; /* a page at rest */
+    times[kind].sum += to - from;
+    times[kind].max = MAX(times[kind].max, to - from);
+    times[kind].n++;
+    late += kind == GAP && to - from > 25000;
+}
+
+static void frame_log(gint64 now)
+{
+    if (!log_start) log_start = now;
+    if (now - log_start < 1000000) return;
+    static const char *const names[TIMES] = { "gap", "engine", "wait", "copy", "answer" };
+    const char *own = g_getenv("C3_APPDATA");
+    g_autofree char *path = g_build_filename(own ? own : "/tmp", own ? "cache/frames.txt" : "frames.txt", NULL);
+    FILE *file = fopen(path, "a");
+    if (file) {
+        fprintf(file, "%.1f n %d late %d", now / 1e6, times[GAP].n, late);
+        for (int i = 0; i < TIMES; i++)
+            fprintf(file, " %s %d max %d", names[i], (int)(times[i].sum / MAX(times[i].n, 1)), (int)times[i].max);
+        fputc('\n', file);
+        fclose(file);
+    }
+    memset(times, 0, sizeof(times));
+    late = 0;
+    log_start = now;
+}
+#endif
+
+/* Copies what changed into the surface, announces it to lara and lets WebKit draw the next frame */
+static gboolean show_buffer(LaraView *view, WPEBuffer *buffer, const WPERectangle *damage, guint n_damage,
+                            GError **error)
+{
+#ifdef LARA_FRAME_LOG
+    gint64 begin = g_get_monotonic_time();
+    time_add(WAIT, last_ready, begin);
+#endif
     int width = wpe_buffer_get_width(buffer), height = wpe_buffer_get_height(buffer);
     GBytes *bytes = wpe_buffer_import_to_pixels(buffer, error); /* owned by the buffer */
     if (!bytes) return FALSE;
@@ -109,7 +157,6 @@ static gboolean lara_view_render_buffer(WPEView *wpe_view, WPEBuffer *buffer, co
         g_set_error_literal(error, WPE_VIEW_ERROR, WPE_VIEW_ERROR_RENDER_FAILED, "no memory for the surface");
         return FALSE;
     }
-    g_set_object(&view->pending, buffer);
     WPERectangle changed = { 0, 0, 0, 0 };
     if (view->fresh || !n_damage) {
         const WPERectangle all = { 0, 0, width, height };
@@ -118,18 +165,65 @@ static gboolean lara_view_render_buffer(WPEView *wpe_view, WPEBuffer *buffer, co
     } else {
         for (guint i = 0; i < n_damage; i++) copy_rect(view, from, stride, &damage[i], &changed);
     }
+    view->unanswered = TRUE;
     /* one message a frame, also when nothing changed: lara answers each with one LARA_FRAME_DONE */
     lara_send(LARA_FRAME, view->id, changed.x, changed.y, changed.width, changed.height, NULL, -1);
+#ifdef LARA_FRAME_LOG
+    gint64 end = g_get_monotonic_time();
+    time_add(COPY, begin, end);
+    time_add(GAP, last_sent, end);
+    last_sent = last_leave = end;
+    frame_log(end);
+#endif
+    wpe_view_buffer_rendered(WPE_VIEW(view), buffer);
+    wpe_view_buffer_released(WPE_VIEW(view), buffer); /* it was copied: WebKit may draw into it again */
+    return TRUE;
+}
+
+static void waiting_drop(LaraView *view)
+{
+    g_clear_object(&view->waiting);
+    g_clear_pointer(&view->damage, g_free);
+    view->n_damage = 0;
+}
+
+static gboolean lara_view_render_buffer(WPEView *wpe_view, WPEBuffer *buffer, const WPERectangle *damage,
+                                        guint n_damage, GError **error)
+{
+    LaraView *view = LARA_VIEW(wpe_view);
+#ifdef LARA_FRAME_LOG
+    last_ready = g_get_monotonic_time();
+    time_add(ENGINE, last_leave, last_ready);
+#endif
+    if (!view->unanswered) return show_buffer(view, buffer, damage, n_damage, error);
+    if (view->waiting) { /* from a web process that ended: what changed since is not known */
+        waiting_drop(view);
+        view->fresh = TRUE;
+    }
+    view->waiting = g_object_ref(buffer);
+    view->damage = n_damage ? g_memdup2(damage, n_damage * sizeof(*damage)) : NULL;
+    view->n_damage = n_damage;
     return TRUE;
 }
 
 void lara_view_frame_done(WPEView *wpe_view)
 {
     LaraView *view = LARA_VIEW(wpe_view);
-    g_autoptr(WPEBuffer) buffer = g_steal_pointer(&view->pending);
-    if (!buffer) return;
+#ifdef LARA_FRAME_LOG
+    if (view->unanswered) time_add(ANSWER, last_sent, g_get_monotonic_time());
+#endif
+    view->unanswered = FALSE;
+    if (!view->waiting) return;
+    g_autoptr(WPEBuffer) buffer = g_steal_pointer(&view->waiting);
+    g_autofree WPERectangle *damage = g_steal_pointer(&view->damage);
+    guint n_damage = view->n_damage;
+    view->n_damage = 0;
+    g_autoptr(GError) error = NULL;
+    if (show_buffer(view, buffer, damage, n_damage, &error)) return;
+    g_warning("a frame was not shown: %s", error->message);
+    view->fresh = TRUE; /* its changes are missing in the surface */
     wpe_view_buffer_rendered(wpe_view, buffer);
-    wpe_view_buffer_released(wpe_view, buffer); /* it was copied: WebKit may draw into it again */
+    wpe_view_buffer_released(wpe_view, buffer);
 }
 
 void lara_view_resize(WPEView *wpe_view, uint32_t id, int width, int height)
@@ -147,7 +241,7 @@ static void lara_view_finalize(GObject *object)
 {
     LaraView *view = LARA_VIEW(object);
     surface_drop(view);
-    g_clear_object(&view->pending);
+    waiting_drop(view);
     G_OBJECT_CLASS(lara_view_parent_class)->finalize(object);
 }
 

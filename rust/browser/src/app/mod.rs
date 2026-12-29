@@ -982,18 +982,14 @@ impl<W: Window> App<W> {
             || self.cover() != PageCover::None
             || self.menu.is_some()
             || self.downloads.open
+            || self.list_open()
         {
             return false;
         }
         let Some(view) = self.view().and_then(|id| self.engine.view(id)) else {
             return false;
         };
-        // The progress line and the link under the pointer are drawn over the page.
-        let Some(frame) = view
-            .frame
-            .as_ref()
-            .filter(|_| !view.is_loading && view.hovered_link.is_none())
-        else {
+        let Some(frame) = view.frame.as_ref() else {
             return false;
         };
         frame.blit_part(
@@ -1003,6 +999,23 @@ impl<W: Window> App<W> {
             (page.w, page.h),
             changed,
         );
+        // They lie over the page and are opaque: drawn again, they are whole where the page was drawn anew.
+        if self.page_full_screen.is_none() {
+            let progress = if view.is_loading { view.step.percent() } else { 0 };
+            chrome::draw_page_notes(
+                &mut Painter::new(&mut self.canvas, width, height),
+                self.theme,
+                &self.layout,
+                progress,
+                view.hovered_link.as_deref(),
+                self.invalid_address,
+            );
+            // A frame can move the progress line on, also outside of what changed on the page.
+            if progress > 0 {
+                let line = [page.x, page.y, page.w, theme::TAB_MARK];
+                self.window.present_rect(&self.canvas, width, height, line);
+            }
+        }
         let [x, y, w, h] = changed;
         let right = x.saturating_add(w).min(page.w);
         let bottom = y.saturating_add(h).min(page.h);

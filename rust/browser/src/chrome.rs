@@ -63,6 +63,73 @@ pub struct Chrome<'a> {
 /// The message under a field that does not hold an address.
 const INVALID_ADDRESS: &str = "Not an address";
 
+/// What lies over a page that is shown: the progress line, the link under the pointer, the note on a wrong
+/// address. All of it is opaque, so it can be drawn again over a part of the page that was drawn anew.
+pub fn draw_page_notes(
+    painter: &mut Painter<'_>,
+    t: &Theme,
+    layout: &Layout,
+    progress_percent: i32,
+    link: Option<&str>,
+    invalid_address: bool,
+) {
+    let page = layout.page;
+    if progress_percent > 0 {
+        let width = page.w * progress_percent.min(100) / 100;
+        painter.fill(
+            Rect {
+                w: width,
+                h: theme::TAB_MARK,
+                ..page
+            },
+            t.text_pink,
+        );
+    }
+    if let Some(link) = link {
+        let shown = address::without_scheme(link);
+        let advance = gfx::advance(SMALL);
+        let cells = ((page.w / 2) / advance) as usize;
+        let text = fit(shown, cells);
+        let width = text.chars().count() as i32 * advance + 2 * theme::SP4;
+        let area = Rect {
+            x: 0,
+            y: page.y + page.h - theme::STATUS_H,
+            w: width,
+            h: theme::STATUS_H,
+        };
+        painter.fill(area, t.surface);
+        painter.fill(Rect { h: 1, ..area }, t.line);
+        painter.fill(
+            Rect {
+                x: area.w - 1,
+                w: 1,
+                ..area
+            },
+            t.line,
+        );
+        painter.text(SMALL, theme::SP4, area.y, area.h, &text, t.dim);
+    }
+    if invalid_address {
+        let field = layout.address;
+        let width = INVALID_ADDRESS.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP4;
+        let area = Rect {
+            x: field.x,
+            y: page.y,
+            w: width,
+            h: theme::STATUS_H,
+        };
+        painter.boxed(area, 0, t.bg, t.line);
+        painter.text(
+            SMALL,
+            area.x + theme::SP4,
+            area.y,
+            area.h,
+            INVALID_ADDRESS,
+            t.text_red,
+        );
+    }
+}
+
 impl Chrome<'_> {
     /// The tab strip and the toolbar.
     pub fn draw_bars(&self, painter: &mut Painter<'_>) {
@@ -324,60 +391,7 @@ impl Chrome<'_> {
                 self.draw_message(painter, "Connection not private", &text, cover);
             }
         }
-        if progress_percent > 0 {
-            let width = page.w * progress_percent.min(100) / 100;
-            painter.fill(
-                Rect {
-                    w: width,
-                    h: theme::TAB_MARK,
-                    ..page
-                },
-                t.text_pink,
-            );
-        }
-        if let Some(link) = link {
-            let shown = address::without_scheme(link);
-            let advance = gfx::advance(SMALL);
-            let cells = ((page.w / 2) / advance) as usize;
-            let text = fit(shown, cells);
-            let width = text.chars().count() as i32 * advance + 2 * theme::SP4;
-            let area = Rect {
-                x: 0,
-                y: page.y + page.h - theme::STATUS_H,
-                w: width,
-                h: theme::STATUS_H,
-            };
-            painter.fill(area, t.surface);
-            painter.fill(Rect { h: 1, ..area }, t.line);
-            painter.fill(
-                Rect {
-                    x: area.w - 1,
-                    w: 1,
-                    ..area
-                },
-                t.line,
-            );
-            painter.text(SMALL, theme::SP4, area.y, area.h, &text, t.dim);
-        }
-        if self.invalid_address {
-            let field = self.layout.address;
-            let width = INVALID_ADDRESS.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP4;
-            let area = Rect {
-                x: field.x,
-                y: page.y,
-                w: width,
-                h: theme::STATUS_H,
-            };
-            painter.boxed(area, 0, t.bg, t.line);
-            painter.text(
-                SMALL,
-                area.x + theme::SP4,
-                area.y,
-                area.h,
-                INVALID_ADDRESS,
-                t.text_red,
-            );
-        }
+        draw_page_notes(painter, t, self.layout, progress_percent, link, self.invalid_address);
     }
 
     /// The Settings tab: one panel.

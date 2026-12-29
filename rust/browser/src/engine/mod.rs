@@ -142,8 +142,9 @@ const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/intel_icd.jso
 #[cfg(all(feature = "senos", not(target_arch = "x86_64")))]
 const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/virtio_icd.json";
 
-/// Checks whether the process can open `/dev/gpu0` and read `meo-vulkan`'s Vulkan loader, ICD and libdrm shim
-/// before starting `lara-web`. Fails closed so missing permission or device falls back to softpipe.
+/// Checks that `/dev/gpu0` and `meo-vulkan`'s Vulkan loader, ICD and libdrm shim are there before starting
+/// `lara-web`. MeoOS may let only the engine's programs open the GPU and not this window, so a refusal (EACCES) is
+/// not an answer for the engine: `lara-web` tries for itself and falls back to softpipe.
 #[cfg(feature = "senos")]
 fn gpu_device_available() -> bool {
     use std::path::Path;
@@ -156,7 +157,7 @@ fn gpu_device_available() -> bool {
     // SAFETY: Static NUL-terminated path; closes the descriptor immediately on success.
     let fd = unsafe { libc::open(c"/dev/gpu0".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
     if fd < 0 {
-        return false;
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EACCES);
     }
     // SAFETY: `fd` was just opened by us.
     unsafe { libc::close(fd) };
@@ -323,12 +324,13 @@ impl Engine {
         self.held.retain(|&(id, at)| {
             let ready = at <= now;
             if ready {
-                due.push(id);
+                // An answer that is a little late does not put off the ones after it.
+                due.push((id, if now - at < FRAME_GAP / 2 { at } else { now }));
             }
             !ready
         });
-        for id in due {
-            self.last_done.insert(id, now);
+        for (id, done) in due {
+            self.last_done.insert(id, done);
             if self.views.contains_key(&id) {
                 self.send(Command::FrameDone, id, [0; 4], "")?;
             }

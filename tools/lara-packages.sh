@@ -33,7 +33,7 @@ cp "$(dirname "$0")/../rust/browser/lara.png" "$work/icon.png"
 cat > "$work/lara.conf" <<CONF
 id = lara
 name = Lara
-version = 0.1.4
+version = 0.1.7
 icon = icon.png
 depends = webkit:$abi >= $version
 jit = webkit:libexec/wpewebprocess

@@ -71,7 +71,7 @@ fn run() -> Result<(), Error> {
         Ok("compositor") => engine::Graphics::GpuCompositor,
         Ok("paint") => engine::Graphics::GpuPaint,
         // The switch in Settings: what a start from the dock goes by.
-        _ if app::settings::HAS_GPU && app::settings::Store::open().settings().gpu => engine::Graphics::GpuCompositor,
+        _ if app::settings::HAS_GPU && app::settings::Store::open().settings().gpu => engine::Graphics::GpuPaint,
         _ => engine::Graphics::Software,
     };
     let mut arguments = std::env::args().skip(1);
