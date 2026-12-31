@@ -203,9 +203,16 @@ impl Engine {
             give_up_gpu();
         }
 
+        #[cfg(feature = "senos")]
+        let screen = {
+            let (width, height) = crate::platform::senos::screen_size();
+            format!("{width}x{height}")
+        };
         let mut env_entries: Vec<(&str, &str)> = Vec::new();
         #[cfg(feature = "senos")]
         {
+            // With a screen WebKit takes its frames from lara-web's 60 Hz clock (web/lara-web/platform.c).
+            env_entries.push(("LARA_SCREEN", &screen));
             env_entries.push(("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"));
             env_entries.push(("GIGACAGE_ENABLED", "0"));
             if use_gpu {

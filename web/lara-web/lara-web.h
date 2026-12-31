@@ -1,5 +1,5 @@
-/* lara-web: WebKit behind a socket. platform.c is the WPE platform (a display whose views have no screen, their
- * pictures, the clipboard), views.c the web views and downloads, main.c the socket. */
+/* lara-web: WebKit behind a socket. platform.c is the WPE platform (a display, its screen and clock, the views' pictures,
+ * the clipboard), views.c the web views and downloads, main.c the socket. */
 #pragma once
 #include <wpe/webkit.h>
 #include <wpe/wpe-platform.h>

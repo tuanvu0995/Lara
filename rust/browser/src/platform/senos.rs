@@ -88,15 +88,21 @@ struct SysPage {
     settings_version: u32,
     reserved: u32,
     screen_w: i32,
+    screen_h: i32,
+}
+
+/// The screen's size in the pixels windows are measured in.
+pub fn screen_size() -> (i32, i32) {
+    let page = SYSPAGE as *const SysPage;
+    // SAFETY: The kernel maps the page read-only into every process.
+    unsafe { ((&raw const (*page).screen_w).read_volatile(), (&raw const (*page).screen_h).read_volatile()) }
 }
 
 /// The width of the strip of the window's pixels that the display server draws its frame line over: its
 /// outermost columns and its bottom row, so the content is what lies inside them (as the toolkit does). A
 /// window as wide as the screen is maximized and has no frame.
 fn frame_edge(width: i32) -> i32 {
-    // SAFETY: The kernel maps the page read-only into every process.
-    let screen = unsafe { (&raw const (*(SYSPAGE as *const SysPage)).screen_w).read_volatile() };
-    i32::from(width < screen)
+    i32::from(width < screen_size().0)
 }
 
 /// `struct win_opts`, its first version.

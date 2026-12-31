@@ -87,6 +87,10 @@ Rules:
   `FRAME_DONE`. WebKit may draw the next frame as soon as the last one is copied into the surface; that frame waits in
   `lara-web` for `FRAME_DONE`, and WebKit draws no further one before it is copied. A slow window therefore slows the
   page down instead of queueing; what is on screen can be one frame older than without this.
+- **One clock rate.** `lara` takes frames every 16.667 ms. `lara-web` gives WebKit a screen whose clock ticks at the
+  same rate, at absolute times. Without a screen WebKit counts 16 ms plus its own work, and the two drift apart. The
+  screen's size comes from `lara` in `LARA_SCREEN` (`<width>x<height>`); pages see it as `screen.width` and
+  `screen.height`. Without it (X11) WebKit uses its own timer.
 - **`lara-web` is not trusted by `lara`** more than a web page deserves: sizes are checked against the file's size
   before it is mapped, texts are cut to their limits, a view number that does not exist is ignored.
 - **Questions of a page** (alert, confirm, prompt, permission, file chooser, password of a server, `<select>`
