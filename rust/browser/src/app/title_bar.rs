@@ -299,7 +299,6 @@ impl<W: Window> App<W> {
     fn feed(&mut self, input: Input) -> Event {
         let labels = self.strip_tabs();
         let width = self.window.size().0 + 2 * self.window.frame_edge();
-        self.bar.strip.set_framed(self.window.frame_edge() != 0);
         let event = self
             .bar
             .strip
