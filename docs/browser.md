@@ -69,6 +69,10 @@ neither side waits for the other.
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
+| `POLICY` | per host: may it open windows and play sound by itself, and may it post notifications |
+| `CLEAR_SITE` | forget one host's cookies and site data |
+| `SLEEP`, `WAKE` | give up a tab's page, load it again (sleeping tabs, off by default, not finished) |
+| `FILTER`, `FETCH` | the block rules, and fetching a block list (tracker blocking, off by default, not finished) |
 
 | `lara-web` sends | Meaning |
 |---|---|
@@ -91,6 +95,8 @@ neither side waits for the other.
 | `SUGGESTIONS` | what the search engine answered to `SUGGEST` |
 | `AUDIO` | the page plays sound, or is muted |
 | `SAVED` | the page of `SAVE_PAGE` was written, or not |
+| `NOTIFICATION` | a page posts a notification: title and text |
+| `FETCHED`, `FILTERED` | a block list was fetched; the block rules are in use |
 
 Rules:
 
@@ -105,7 +111,8 @@ Rules:
 - **`lara-web` is not trusted by `lara`** more than a web page deserves: sizes are checked against the file's size
   before it is mapped, texts are cut to their limits, a view number that does not exist is ignored.
 - **Questions of a page** go to `lara` (`ASK`), which draws them and answers; see [Questions of a page](#questions-of-a-page).
-  Permissions (camera, location, notifications) are still refused by `lara-web`: **not done**, not decided against.
+  Of the permissions only notifications are asked about ([Sites](#what-sites-may-do)); camera, microphone, location
+  and the rest are refused by `lara-web`.
 
 ## User agent
 
@@ -488,11 +495,52 @@ sequenceDiagram
 | server's password (HTTP authentication) | "Sign in to host", name and password; kept by WebKit for the session only, never written | Sign in / Cancel |
 | `<select>` | the list over the field, going down from just under its top edge (up where there is more room), 200 px or wider | chooses / closes |
 | `<input type=file>` | the system's file chooser (`file_pick`, MeoOS include/filepick.h) | |
+| `Notification.requestPermission()` | "Show notifications?" with `Block` and `Allow`, under the address field, where a bell shows | Allow / refused, nothing kept |
 
 **File upload.** The system gives an app a descriptor of the chosen file, never its path, and WebKit wants paths.
 Lara copies the file, up to 1 GB, on a thread into `<data>/lara/uploads/<n>/<name>` and gives the page that path.
 The copies are removed when Lara closes and at the next start. One file at a time: a field that takes several gets one.
 On X11 there is no chooser and the field is refused.
+
+## What sites may do
+
+Choices are kept by host (not by port or scheme) in the file `sites`, one line `host TAB permission TAB choice`;
+the host `*` stands for all sites.
+
+| Permission | All sites | One host | Effect |
+|---|---|---|---|
+| Notifications | Ask (default), Block | Ask, Allow, Block | only `Allow` posts. `Ask` shows the box when the page asks |
+| Pop-ups | Block (default), Allow | Block, Allow | may the page open a tab without a click |
+| Autoplay sound | Block (default), Allow | Block, Allow | may video with sound start by itself (silent video always may) |
+
+- **The box of a site** opens from the lock (or the information or warning mark) at the start of the address field:
+  whether the connection is secure, the three permissions, and `Clear` for that host's cookies and site data.
+- **The bell** before the star: pink while a page waits for the answer; struck through and grey after the page was
+  refused. Both open the site's box.
+- **Settings > Sites** has the choices for all sites and lists the hosts with choices of their own (`Reset` forgets
+  all of a host's). Hosts that do not fit the window are not shown.
+- **A notification** goes to the system under Lara's name, with the page's title as title and `host: text` as the
+  text (MeoOS docs/notifications.md; at most 3 in 5 s). The manifest declares the `notifications` permission, so the
+  system asks the user for Lara itself before the first one. Clicking a notification does nothing in the page, and
+  its icon, actions and tag are ignored.
+- **A private window** refuses every request and posts nothing.
+- A new web process is told the allowed and refused origins, `https` and `http` on their usual ports, so that
+  `Notification.permission` of an allowed host reads `granted` also after a restart. A host on another port reads
+  `default` there until it asks again; the answer then comes from the kept choice without a box. WebKit shows a
+  refusal as `default` or `prompt` to a page that has not asked since it was loaded. A choice taken back while the
+  page is open changes what Lara posts at once, and what the page reads after it is loaded in a new process.
+- Pop-up choices hold at once; the autoplay choice from the next page load.
+- WebKit gives `Notification` only to secure pages (`https`); a page over `http` reads `denied`.
+- Camera and microphone have no rows: pages cannot use them in Lara yet.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`) with a local `https` server: the box, `Allow`, `Block` and
+Escape, a notification on the screen, the kept choice after a restart, the site's box and `Clear` for cookies,
+pop-ups and autoplay blocked and allowed, refusal in a private window, Settings > Sites and `Reset`, light and dark.
+Not checked: a notification from a service worker or a background tab, x86-64, the PC.
+
+Also in the code but **not finished or tested**, and off by default: blocking trackers and ads with EasyList and
+EasyPrivacy, downloaded when switched on (Settings > Privacy), and putting idle tabs to sleep (Settings >
+Performance).
 
 ## History, bookmarks and suggestions
 
@@ -672,9 +720,11 @@ Anything else is dropped without a message.
 | General > Search | Search suggestions | off at first, see above |
 | General > Start | On start | "New tab" (default) or "Last tabs": the open addresses are kept and opened at the next start without addresses |
 | Privacy > Data | History, cookies and cache | `Clear...`, after a question |
+| Sites > Permissions | Notifications, Pop-ups, Autoplay sound | for all sites ([above](#what-sites-may-do)) |
+| Sites > Allowed or blocked | one row per host | `Reset` |
 | Performance > Graphics | Use graphics card | only in a `GPU=1` build; from the next start |
 
-The drawn parts for passwords, sites, downloads, appearance and the other rows are later phases and are not shown.
+The drawn parts for passwords, downloads, appearance and the other rows are later phases and are not shown.
 
 The browser keeps its files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`; on MeoOS the app's data folder),
 readable by their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen`, `suggest`, `gpu` = `on|off`, one
@@ -727,7 +777,7 @@ Desktop asked, allowed, drawn; `<home>/plain.html` refused without a question.
 - The X11 form sends only the band of rows that changed.
 - The engine says that a load failed, and whether the certificate was refused (`LOAD_FAILED`). It does not say
   why otherwise, so the browser looks itself.
-- Permission requests are answered with a refusal, so the page does not wait forever.
+- Permission requests other than notifications are answered with a refusal, so the page does not wait forever.
 
 Sizes of the browser alone, not yet tokens of [design-system.md](design-system.md): tab width 160, shrunk
 widths 64 and 96, new-tab button 24, close button 16, address caret 14.
@@ -846,9 +896,9 @@ platform.
 
 ## Not done
 
-- Anything on x86-64 or on the PC: the pages, windows, tabs and downloads of 2027-01-01 were tested in ARM64 QEMU
-  only.
-- Passwords, permissions (camera, location, notifications), blocking, reading view, printing: later phases.
+- Anything on x86-64 or on the PC: the pages, windows, tabs, downloads and site permissions of 2027-01-01 were
+  tested in ARM64 QEMU only.
+- Passwords, camera, microphone and location, blocking, sleeping tabs, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.
