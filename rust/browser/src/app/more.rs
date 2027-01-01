@@ -222,6 +222,7 @@ impl<W: Window> App<W> {
             report::SUGGESTIONS => self.suggestions_arrived(value[0], &text),
             report::NOTIFICATION => self.page_notifies(view, &text),
             report::FETCHED => self.list_fetched(value[0], value[1] != 0)?,
+            report::SLEPT => self.slept(view, value[0] != 0),
             report::FILTERED => {
                 self.blocking.failed |= value[0] == 0;
                 self.dirty = true;

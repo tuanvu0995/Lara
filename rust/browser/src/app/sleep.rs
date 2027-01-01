@@ -5,8 +5,13 @@ use std::time::{Duration, Instant};
 
 use browser_core::sites::{Choice, Permission, host_of};
 
-use super::{App, Error};
+use super::{App, Error, Tab};
 use crate::platform::Window;
+
+/// Whether the tab holds a page that sleeping could give up; pinned tabs stay ready.
+fn idle(tab: &Tab) -> bool {
+    tab.used && tab.page.is_none() && !tab.asleep && !tab.pinned
+}
 
 impl<W: Window> App<W> {
     fn sleep_after(&self) -> Duration {
@@ -20,8 +25,37 @@ impl<W: Window> App<W> {
         };
         let never =
             host_of(&state.url).is_some_and(|host| self.sites.of(&host, Permission::Awake) == Choice::Allow);
-        !(never || state.playing || state.is_loading || state.failure.is_some() || self.asking(view))
+        // A site that may post notifications is there to post them.
+        let notifies = host_of(&state.url)
+            .is_some_and(|host| self.sites.of(&host, Permission::Notifications) == Choice::Allow);
+        !(never
+            || notifies
+            || state.playing
+            || state.is_loading
+            || state.crashed
+            || state.failure.is_some()
+            || self.asking(view))
             && browser_core::history::is_remembered(&state.url)
+    }
+
+    /// The tab of `view` is no longer in front: its idle time starts.
+    pub(super) fn left_front(&mut self, view: Option<u64>) {
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.view) == view) {
+            tab.seen = Instant::now();
+        }
+    }
+
+    /// What the engine made of `Engine::sleep`: a page that holds something stays, and is asked again later.
+    pub(super) fn slept(&mut self, view: u64, done: bool) {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view && tab.asleep) else {
+            return;
+        };
+        if done {
+            self.engine.slept(view);
+        } else {
+            tab.asleep = false;
+            tab.seen = Instant::now();
+        }
     }
 
     /// The list of hosts that never sleep, as typed.
@@ -60,7 +94,7 @@ impl<W: Window> App<W> {
         let due: Vec<u64> = self
             .tabs
             .iter()
-            .filter(|tab| Some(tab.view) != front && tab.used && tab.page.is_none() && !tab.asleep)
+            .filter(|tab| Some(tab.view) != front && idle(tab))
             .filter(|tab| tab.seen.elapsed() >= after && self.may_sleep(tab.view))
             .map(|tab| tab.view)
             .collect();
@@ -82,7 +116,7 @@ impl<W: Window> App<W> {
         let front = self.tabs.active().map(|tab| tab.view);
         self.tabs
             .iter()
-            .filter(|tab| Some(tab.view) != front && tab.used && tab.page.is_none() && !tab.asleep)
+            .filter(|tab| Some(tab.view) != front && idle(tab))
             // One that is due and may not sleep is looked at again in a minute.
             .map(|tab| match after.checked_sub(tab.seen.elapsed()) {
                 Some(left) if !left.is_zero() => left,

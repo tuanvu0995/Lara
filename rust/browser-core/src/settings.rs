@@ -4,7 +4,7 @@ use crate::layout::Rect;
 use crate::search::Engine;
 use crate::sites::Permission;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub search: Engine,
     /// Open the tabs of the last run at start.
@@ -23,6 +23,23 @@ pub struct Settings {
     pub sleep: bool,
     /// The minutes a tab is idle before it sleeps; 0 means `SLEEP_USUAL`.
     pub sleep_minutes: u32,
+}
+
+impl Default for Settings {
+    /// Everything is off or the first choice, but idle tabs sleep.
+    fn default() -> Self {
+        Self {
+            search: Engine::default(),
+            reopen: false,
+            suggest: false,
+            gpu: false,
+            bar: false,
+            blank_tab: false,
+            block: false,
+            sleep: true,
+            sleep_minutes: 0,
+        }
+    }
 }
 
 impl Settings {
@@ -48,7 +65,7 @@ impl Settings {
                 ("bar", value) => settings.bar = value == "on",
                 ("blank_tab", value) => settings.blank_tab = value == "on",
                 ("block", value) => settings.block = value == "on",
-                ("sleep", value) => settings.sleep = value == "on",
+                ("sleep", value) => settings.sleep = value != "off",
                 ("sleep_after", value) => {
                     settings.sleep_minutes = value
                         .parse()
@@ -331,11 +348,12 @@ mod tests {
                 bar: false,
                 blank_tab: false,
                 block: false,
-                sleep: false,
+                sleep: true,
                 sleep_minutes: 0
             }
         );
         assert!(!Settings::parse("gpu = yes").gpu);
+        assert!(!Settings::parse("sleep = off").sleep);
         assert_eq!(Settings::parse("search = Other").search, Engine::DuckDuckGo);
     }
 

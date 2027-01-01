@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 4
+#define LARA_PROTOCOL 5
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -53,7 +53,7 @@ enum {
     LARA_RESUME,      /* download id */
     LARA_POLICY,      /* text: lines "host TAB popups TAB autoplay TAB notifications"; host "*": all others.
                        * popups and autoplay are 0 or 1; notifications 0: ask, 1: allowed, 2: blocked */
-    LARA_SLEEP,       /* the view's page is given up; its history is kept */
+    LARA_SLEEP,       /* the view's page is to be given up, its history kept (answered with LARA_SLEPT) */
     LARA_WAKE,        /* width, height: load the page of a sleeping view again */
     LARA_FILTER,      /* 1: block trackers, 1: the rules are new; text: the file of rules */
     LARA_FETCH,       /* serial; text: https address, newline, the file to write */
@@ -98,6 +98,7 @@ enum {
     LARA_NOTIFICATION, /* a page posts a notification; text: title, newline, body */
     LARA_FETCHED,     /* the serial of LARA_FETCH, 1: written */
     LARA_FILTERED,    /* 1: the block rules are in use, 0: they could not be compiled */
+    LARA_SLEPT,       /* 1: the view's page is given up, 0: it holds something that would be lost and stays */
 };
 
 /* LARA_ASK: value[2] and the text */

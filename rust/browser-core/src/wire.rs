@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 4;
+pub const PROTOCOL: i32 = 5;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -108,6 +108,8 @@ pub mod report {
     pub const FETCHED: u32 = 128;
     /// value[0] = 1: the block rules are in use.
     pub const FILTERED: u32 = 129;
+    /// value[0] = 1: the page of `Command::Sleep` is given up, 0: it would lose something and stays.
+    pub const SLEPT: u32 = 130;
 }
 
 /// The side of a page's icon (`report::ICON`).

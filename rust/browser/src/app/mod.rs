@@ -336,6 +336,7 @@ impl<W: Window> App<W> {
         };
         self.close_popups();
         if previous != Some(view) {
+            self.left_front(previous);
             self.wake_front()?;
             self.close_find(previous)?;
             if let Some(previous) = previous.filter(|&id| self.engine.view(id).is_some()) {
@@ -454,7 +455,8 @@ impl<W: Window> App<W> {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
             return Ok(());
         };
-        if !tab.used {
+        // A sleeping tab's page is loaded anew when it is shown.
+        if !tab.used || tab.asleep {
             return Ok(());
         }
         tab.failed = None;

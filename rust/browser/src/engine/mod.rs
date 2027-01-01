@@ -331,7 +331,7 @@ impl Engine {
                         events.push(EngineEvent::Painted(id, changed));
                     }
                 }
-                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::FILTERED => {
+                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::SLEPT => {
                     events.push(EngineEvent::Report(
                         id,
                         message.kind,
@@ -549,6 +549,10 @@ impl Engine {
     }
 
     pub fn mute(&mut self, view: u64, muted: bool) -> Result<(), Error> {
+        // A sleeping page says nothing back; the engine keeps this for its next one.
+        if let Some(state) = self.views.get_mut(&view) {
+            state.muted = muted;
+        }
         self.send(Command::Mute, view, [i32::from(muted), 0, 0, 0], "")
     }
 
@@ -570,14 +574,18 @@ impl Engine {
         self.send(Command::Policy, 0, [0; 4], table)
     }
 
-    /// Gives up a view's page; `wake` loads it again.
+    /// Asks to give up a view's page; `report::SLEPT` answers, and `wake` loads it again.
     pub fn sleep(&mut self, view: u64) -> Result<(), Error> {
+        self.send(Command::Sleep, view, [0; 4], "")
+    }
+
+    /// The view's page is given up: nothing of it is shown or heard any more.
+    pub fn slept(&mut self, view: u64) {
         if let Some(state) = self.views.get_mut(&view) {
             state.frame = None;
             state.playing = false;
         }
         self.held.retain(|&(id, _)| id != view);
-        self.send(Command::Sleep, view, [0; 4], "")
     }
 
     pub fn wake(&mut self, view: u64, size: (i32, i32)) -> Result<(), Error> {
