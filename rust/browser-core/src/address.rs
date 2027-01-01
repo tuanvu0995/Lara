@@ -35,6 +35,24 @@ pub fn to_url(input: &str) -> Option<String> {
     is_domain(host).then(|| format!("https://{input}"))
 }
 
+/// The longest link that is taken from another app.
+const LINK_MAX: usize = 8 * 1024;
+
+/// The link in a `text/uri-list` that another app handed over: the first line that is not a comment, and only a
+/// web address. The sender is not trusted: a file, `data:` or `about:` page is never opened for it.
+pub fn handed_link(list: &str) -> Option<String> {
+    let link = list
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#'))?;
+    let lower = link.get(..8).unwrap_or(link).to_ascii_lowercase();
+    let web = lower.starts_with("http://") || lower.starts_with("https://");
+    if !web || link.len() > LINK_MAX || link.contains(char::is_whitespace) {
+        return None;
+    }
+    to_url(link)
+}
+
 /// Two or more labels of letters, digits and inner hyphens, the last one not a number.
 fn is_domain(host: &str) -> bool {
     let labels: Vec<&str> = host.strip_suffix('.').unwrap_or(host).split('.').collect();
@@ -53,7 +71,7 @@ fn is_domain(host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::to_url;
+    use super::{LINK_MAX, handed_link, to_url};
 
     fn url(input: &str) -> Option<String> {
         to_url(input)
@@ -67,6 +85,36 @@ mod tests {
         );
         assert_eq!(url("about:blank"), Some("about:blank".into()));
         assert_eq!(url("HTTP://X"), Some("HTTP://X".into()));
+    }
+
+    #[test]
+    fn takes_only_web_links_from_other_apps() {
+        let link = Some("https://example.com/a?b=1#c".to_owned());
+        assert_eq!(handed_link("https://example.com/a?b=1#c\r\n"), link);
+        assert_eq!(
+            handed_link("# note\r\n\r\nhttps://example.com/a?b=1#c\r\nhttps://second.com\r\n"),
+            link
+        );
+        assert_eq!(handed_link("HTTP://X/"), Some("HTTP://X/".into()));
+        for list in [
+            "",
+            "# only a note",
+            "example.com",
+            "https://",
+            "https://a.com/b c",
+            "https://a.com/\0",
+            "file:///data/x",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about:blank",
+            "mailto:a@b.com",
+            "file:///x\r\nhttps://example.com",
+            "\u{1F600}\u{1F600}\u{1F600}",
+        ] {
+            assert_eq!(handed_link(list), None, "{list:?}");
+        }
+        let long = format!("https://a.com/{}", "x".repeat(LINK_MAX));
+        assert_eq!(handed_link(&long), None);
     }
 
     #[test]

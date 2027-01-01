@@ -282,6 +282,22 @@ impl<W: Window> App<W> {
         Ok(())
     }
 
+    /// Opens what other apps handed over, each link in a tab of its own; a new tab that nobody touched is used.
+    pub fn open_handed_links(&mut self) -> Result<(), Error> {
+        while let Some(url) = self.window.take_link() {
+            if let Some(view) = self.page_full_screen {
+                self.page_full_screen(view, false)?;
+                self.engine.leave_full_screen(view)?;
+            }
+            let typed = self.editing.as_ref().is_some_and(|line| !line.text().is_empty());
+            if typed || self.tabs.active().is_none_or(|tab| tab.used || tab.settings) {
+                self.new_tab()?;
+            }
+            self.load(&url)?;
+        }
+        Ok(())
+    }
+
     fn add_tab(&mut self, tab: Tab) -> Result<(), Error> {
         let previous = self.view();
         self.tabs.open(tab);
@@ -483,6 +499,7 @@ impl<W: Window> App<W> {
                 self.dirty = true;
             }
             Event::Theme { .. } => {}
+            Event::Link => self.open_handed_links()?,
             Event::Menu(index) => self.top_menu(index)?,
             Event::Resize { .. } => {
                 // The system ended full screen (Esc of the system, focus loss): the page leaves it too.

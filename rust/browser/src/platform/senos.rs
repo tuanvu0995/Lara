@@ -29,6 +29,12 @@ const SBX_FILES_DESKTOP: c_long = 13;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
 const SHOW_IN_FILES: c_long = 0x103F;
 const SBX_ALLOW: c_long = 1;
+/// `handoff_take` (include/handoff.h; MeoOS docs/handoff.md).
+const HANDOFF_TAKE: c_long = 0x1111;
+const HANDOFF_OPEN: u32 = 1;
+/// The most data an item can have: a smaller buffer could leave one waiting.
+const HANDOFF_DATA_MAX: usize = 1 << 20;
+const LINK_TYPE: &[u8] = b"text/uri-list\0";
 
 // Operations of WIN_CTL.
 const CTL_RESIZABLE: c_long = 1;
@@ -59,6 +65,8 @@ const CTL_TABS_WIDTH: c_long = 18;
 const EV_MOUSE_LEAVE: u8 = 13;
 /// `WIN_EV_THEME`: the system's light or dark look changed (down = 1 dark).
 const EV_THEME: u8 = 16;
+/// `WIN_EV_HANDOFF`: another app handed something to this one.
+const EV_HANDOFF: u8 = 24;
 const MOD_SHIFT: u8 = 1;
 const MOD_CTRL: u8 = 2;
 const MOD_ALT: u8 = 4;
@@ -141,6 +149,17 @@ struct RawEvent {
     y: i32,
     key: u32,
     ch: u32,
+}
+
+/// `struct c3_handoff_item`.
+#[repr(C)]
+struct HandoffItem {
+    size: u32,
+    verb: u32,
+    kind: [u8; 64],
+    source: [u8; 32],
+    bytes: u32,
+    fd: i32,
 }
 
 /// A system call of SenOS. Negative: `-errno`.
@@ -358,6 +377,7 @@ impl SenosWindow {
             EV_CLOSE => Event::Close,
             EV_FOCUS => Event::Focus(raw.down != 0),
             EV_THEME => Event::Theme { dark: raw.down != 0 },
+            EV_HANDOFF => Event::Link,
             EV_MENU => Event::Menu(raw.key),
             EV_RESIZE => {
                 let mut surface = Surface::default();
@@ -431,6 +451,50 @@ impl Window for SenosWindow {
         };
         // SAFETY: The call takes a descriptor that stays open until it returns.
         unsafe { call(SHOW_IN_FILES, [file.as_raw_fd().into(), 0, 0, 0, 0, 0]) == 0 }
+    }
+
+    fn take_link(&mut self) -> Option<String> {
+        use std::os::fd::{FromRawFd, OwnedFd};
+        let mut data = vec![0u8; HANDOFF_DATA_MAX];
+        loop {
+            let mut item = HandoffItem {
+                size: size_of::<HandoffItem>() as u32,
+                verb: 0,
+                kind: [0; 64],
+                source: [0; 32],
+                bytes: 0,
+                fd: -1,
+            };
+            // SAFETY: A place for the item, and a buffer of the length given.
+            let status = unsafe {
+                call(
+                    HANDOFF_TAKE,
+                    [
+                        (&raw mut item) as c_long,
+                        data.as_mut_ptr() as c_long,
+                        data.len() as c_long,
+                        0,
+                        0,
+                        0,
+                    ],
+                )
+            };
+            if status < 0 {
+                return None; // nothing waits
+            }
+            if item.fd >= 0 {
+                // SAFETY: A new descriptor that is ours; a link never comes as a file.
+                drop(unsafe { OwnedFd::from_raw_fd(item.fd) });
+                continue;
+            }
+            let text = data.get(..item.bytes as usize).and_then(|text| std::str::from_utf8(text).ok());
+            if item.verb == HANDOFF_OPEN
+                && item.kind.starts_with(LINK_TYPE)
+                && let Some(link) = text.and_then(browser_core::address::handed_link)
+            {
+                return Some(link);
+            }
+        }
     }
 
     fn may_use_network(&mut self) -> bool {

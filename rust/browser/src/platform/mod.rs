@@ -62,6 +62,11 @@ pub trait Window {
     }
     /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
     fn set_menus(&mut self, _spec: &str) {}
+    /// The next link that another app handed over, if one waits: at start and on `Event::Link`. What is not a web
+    /// link is dropped.
+    fn take_link(&mut self) -> Option<String> {
+        None
+    }
     /// Opens the system's file manager at `path`'s folder with it selected; false if the system refused. Only
     /// right after the user's click or key press.
     fn show_in_files(&mut self, _path: &std::path::Path) -> bool {
