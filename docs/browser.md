@@ -71,7 +71,7 @@ neither side waits for the other.
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
 | `POLICY` | per host: may it open windows and play sound by itself, and may it post notifications |
 | `CLEAR_SITE` | forget one host's cookies and site data |
-| `SLEEP`, `WAKE` | give up a tab's page, load it again (sleeping tabs, off by default, not finished) |
+| `SLEEP`, `WAKE` | give up a tab's page, load it again ([sleeping tabs](#sleeping-tabs)) |
 | `FILTER`, `FETCH` | the block rules, and fetching a block list ([tracker blocking](#blocking-trackers-and-ads), off by default) |
 
 | `lara-web` sends | Meaning |
@@ -97,6 +97,7 @@ neither side waits for the other.
 | `SAVED` | the page of `SAVE_PAGE` was written, or not |
 | `NOTIFICATION` | a page posts a notification: title and text |
 | `FETCHED`, `FILTERED` | a block list was fetched; the block rules are in use |
+| `SLEPT` | the page of `SLEEP` is given up, or stays because something in it would be lost |
 
 Rules:
 
@@ -538,8 +539,41 @@ Escape, a notification on the screen, the kept choice after a restart, the site'
 pop-ups and autoplay blocked and allowed, refusal in a private window, Settings > Sites and `Reset`, light and dark.
 Not checked: a notification from a service worker or a background tab, x86-64, the PC.
 
-Also in the code but **not finished or tested**, and off by default: putting idle tabs to sleep (Settings >
-Performance).
+## Sleeping tabs
+
+A tab that has not been in front for a while gives its page up: the web process is ended and its memory is free.
+The tab stays in the strip as it was and loads its page again when it is shown, with its back and forward history,
+scroll position, zoom and muting. Settings > Performance has the switch (**on**), the time (5, 15, **30**
+minutes or 1 hour) and "Never sleep", a list of hosts.
+
+A tab stays awake when it is:
+
+- in front in any window, or pinned;
+- loading, playing sound, showing a load failure or a crash, or waiting for an answer to a question of the page;
+- of a host on the "Never sleep" list, or one that may post notifications;
+- not an `http` or `https` page that the history keeps (Lara's own pages, `about:`, `data:`);
+- the answer to a form that was sent with `POST` (loading it again would send it again);
+- opened by a page that it can still talk to (`window.opener`);
+- one where the user changed a field, a check box or a list, or typed into editable text or a frame of another
+  site. This is looked at when its time has come (`sleep_script` in `web/lara-web/views.c`); a tab that stays is
+  asked again after another idle time.
+
+What is lost by sleeping: everything that scripts of the page held in memory, `sessionStorage` included, and the
+scroll positions of boxes inside the page. Also:
+
+- Fields of another site's frame are seen only while the focus is still in that frame.
+- A script that built a form itself (values that are not the fields' defaults) keeps the tab awake once the user
+  has clicked in it.
+- A tab that opened another tab may sleep, and the other one then has no `window.opener`.
+- `Reload` in the menu of a sleeping tab does nothing: its page is loaded anew when it is shown.
+- Links of pages visited before the sleep may look unvisited until they are followed again.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`) with a local `http` server, mostly with a build whose times
+are 20 times shorter: a page holding 150 MB of script data in the background took `MemUsed` from 388 MB to
+194 MB when it slept; waking with history, scroll, zoom and muting; typed, editable and framed text, playing
+sound, a `POST` answer, a popup, a pinned tab and the "Never sleep" list stayed awake; the switch; a private
+window; tabs reopened at start. The real times were checked once, at 5 minutes. Not checked: a site with
+notifications allowed, two ordinary windows, x86-64, the PC.
 
 ## Blocking trackers and ads
 
@@ -927,7 +961,7 @@ platform.
 
 - Anything on x86-64 or on the PC: the pages, windows, tabs, downloads and site permissions of 2027-01-01 were
   tested in ARM64 QEMU only.
-- Passwords, camera, microphone and location, sleeping tabs, reading view, printing: later phases.
+- Passwords, camera, microphone and location, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.
