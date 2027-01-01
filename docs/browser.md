@@ -32,11 +32,11 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | Path | Content |
 |---|---|
 | `rust/browser-core/` | pure logic, no dependencies, tested on the build machine: tabs, address text, window layout, input events, menus, the downloads list, search, settings, load errors |
-| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard, the menus, the downloads and the settings |
+| `rust/browser/src/app/` | what the user's input does, and when to draw (`mod.rs`), the clipboard, the menus, the downloads and the settings; the boxes over a page (`asks.rs`), suggestions (`suggest.rs`), History, Bookmarks and Settings (`own_pages.rs`), tooltips, the pointer and what ties these to the core (`more.rs`) |
 | `rust/browser/src/engine/` | the connection to `lara-web`: the protocol, the views' state and the shared pictures |
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
 | `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
-| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`display.c`), the web views (`views.c`), `main.c` |
+| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), `main.c` |
 | `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as `tools/c3pkg.py` reads it |
 
 ## Protocol between `lara` and `lara-web`
@@ -60,6 +60,9 @@ neither side waits for the other.
 | `FRAME_DONE` | the last picture was taken over: the surface may be written again |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |
 | `ZOOM` | the page's size in percent |
+| `ANSWER` | the answer to `ASK`: its request number, accepted or not, the chosen row, and the typed text, `name` and `password`, or the file's path |
+| `SUGGEST` | the https address of a search engine's suggestions, and a serial |
+| `CLEAR` | forget cookies, site data and caches |
 | `FIND` | find a text, the next or previous match, or stop |
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
@@ -80,6 +83,10 @@ neither side waits for the other.
 | `FOUND` | how many times the text of `FIND` is in the page |
 | `FULLSCREEN` | the page entered (1) or left (0) full screen |
 | `WHERE` | a download waits: may it go to the Downloads folder (lara asks the user's permission) |
+| `ASK`, `ASK_GONE` | a page or server asks and waits (alert, confirm, prompt, leave, sign-in, drop-down list, file); no longer |
+| `CURSOR` | the CSS name of the pointer's shape over the page |
+| `TOOLTIP` | the title of what is under the pointer |
+| `SUGGESTIONS` | what the search engine answered to `SUGGEST` |
 
 Rules:
 
@@ -93,8 +100,8 @@ Rules:
   `screen.height`. Without it (X11) WebKit uses its own timer.
 - **`lara-web` is not trusted by `lara`** more than a web page deserves: sizes are checked against the file's size
   before it is mapped, texts are cut to their limits, a view number that does not exist is ignored.
-- **Questions of a page** (alert, confirm, prompt, permission, file chooser, password of a server, `<select>`
-  list) are refused by `lara-web`, so the page never waits forever. They are **not done**, not decided against.
+- **Questions of a page** go to `lara` (`ASK`), which draws them and answers; see [Questions of a page](#questions-of-a-page).
+  Permissions (camera, location, notifications) are still refused by `lara-web`: **not done**, not decided against.
 
 ## User agent
 
@@ -448,6 +455,72 @@ with "Failed to create hard link"). It is in `<home>/.appdata/lara/cache/WebKitC
   alone) and `egl.c` (EGL without a window system) are WebKit's steps. They passed on Linux; `build.sh` does not build
   them yet.
 
+## Questions of a page
+
+A view has at most one question at a time. It belongs to its tab: another tab can be used meanwhile, and the box
+is there again when the tab is shown. Input over the page goes to the box; the tabs, Ctrl+T, Ctrl+W and
+Ctrl+Tab still work.
+
+```mermaid
+sequenceDiagram
+    participant P as web page
+    participant W as lara-web (ask.c)
+    participant L as lara (asks.rs)
+    participant U as user
+    P->>W: confirm() / select / 401 / file input
+    W->>W: keeps WebKit's dialog or request
+    W->>L: ASK (kind, request number, text)
+    L->>U: box or list over the page
+    U->>L: button, Enter or Escape
+    L->>W: ANSWER (request number, accepted, row or text)
+    W->>P: answers and releases the request
+    Note over W,L: a navigation, a crash or a newer question refuses it and sends ASK_GONE
+```
+
+| Question | Box | Enter / Escape |
+|---|---|---|
+| alert, confirm, prompt | the page's host, the message, `OK` (and `Cancel`; prompt has a field) | OK / refused |
+| leave the page (`beforeunload`) | "Leave this page?", `Stay` / `Leave` | Leave / Stay |
+| server's password (HTTP authentication) | "Sign in to host", name and password; kept by WebKit for the session only, never written | Sign in / Cancel |
+| `<select>` | the list under the field (above it when there is more room), 200 px or wider | chooses / closes |
+| `<input type=file>` | the system's file chooser (`file_pick`, MeoOS include/filepick.h) | |
+
+**File upload.** The system gives an app a descriptor of the chosen file, never its path, and WebKit wants paths.
+Lara copies the file, up to 1 GB, on a thread into `<data>/lara/uploads/<n>/<name>` and gives the page that path.
+The copies are removed when Lara closes and at the next start. One file at a time: a field that takes several gets one.
+On X11 there is no chooser and the field is refused.
+
+## History, bookmarks and suggestions
+
+- **History** (Ctrl+H, the menu button): one entry per address with the last time and a count, at most 3000, in
+  `history` beside the settings. Web pages and files are kept, `about:` and `data:` are not. It is written 5 s after a
+  change and when Lara closes. The page groups by day in the system's time zone (`time.zone`, include/tz.h), has a
+  search field, and a row's x removes it.
+- **Bookmarks** (star in the address field, Ctrl+D, Ctrl+Shift+O): the star bookmarks the page and opens a box with
+  its name and folder (`Remove`, `Done`). Folders do not nest, at most 12; an empty one can be removed. Kept in
+  `bookmarks`. A link's menu has "Bookmark link". The bookmarks bar and import are a later phase.
+- **Site pictures** for these lists are kept by host in `icons` (at most 300 hosts).
+- **Suggestions** while an address is typed: up to 3 of the other tabs (with "Switch to tab"), bookmarks and
+  visited pages that hold all the words, then the typed search, then, only when Settings > Search suggestions is on
+  (off at first), up to 2 of the engine's own. Only a text that would be searched for is sent: never an address, a
+  path or `user:password@host`. Arrows choose, Escape closes the list, Enter without a chosen row does what it did before.
+- **Clear data** (History, Settings > Privacy): history and site pictures by `lara`; cookies, site data and caches by
+  the engine (`CLEAR`). Bookmarks stay. The lists of downloads and tabs stay.
+
+## Sound and video
+
+Checked 2027-01-01 in ARM64 QEMU (HVF, `AUDIO=1`, virtio-sound recorded to a file), MeoOS `82b0a319`: a WebM of VP8
+and Opus plays in a page with its controls, and its 440 Hz tone is what came out. Sound needs no permission
+(`/dev/dsp` is opened for writing only). As in other browsers, a video with sound does not start by itself: the
+page needs a click. H.264 and AAC play only with the codec package ([Packaging](#packaging)).
+
+## Pointer and tooltips
+
+`lara-web` reports the shape WebKit wants (`set_cursor_from_name`) and `lara` sets it with `win_set_cursor`; over
+its own fields the pointer is a text pointer. A page's `title` shows as a tooltip after the pointer has rested
+500 ms: WPE has no signal for it, so a script in a world of its own (pages cannot reach it) reports the title of
+what is under the pointer. It does not look inside closed shadow roots.
+
 ## What the window does
 
 - **Tabs**, 160 px wide and 15 characters of title. When they do not fit they shrink to 64 px (the shown one to
@@ -461,8 +534,8 @@ with "Failed to create hard link"). It is in `<home>/.appdata/lara/cache/WebKitC
   opens the tab menu. Lara tells the system how wide the strip is (`WIN_CTL` 18) so the rest of the bar still
   drags the window. In full screen there is no bar and no tabs. Where the system has no such bar (X11, older
   MeoOS) the strip above stays.
-- **Toolbar**: back, forward, reload (stop while loading), the address and the menu button (New tab,
-  Downloads, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
+- **Toolbar**: back, forward, reload (stop while loading), the address with the star, and the menu button (New tab,
+  History, Bookmarks, Downloads, Find in page, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
 - **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
   tab), Edit (Cut, Copy, Paste, Select all, Find) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
@@ -481,7 +554,7 @@ with "Failed to create hard link"). It is in `<home>/.appdata/lara/cache/WebKitC
      `vbscript:`, `data:`, `file:`, `about:` or `mailto:`, a path (`/`, `~`), one word with another `://` or
      a leading `[`, and `user:password@host`;
   4. everything else is searched for, up to 2000 characters, as `q=` of the chosen engine's search page,
-     form-encoded. Nothing is sent while typing: there are no suggestions.
+     form-encoded. Nothing is sent while typing unless search suggestions are turned on (below).
 
   An address typed wrongly therefore becomes a search, as in other browsers.
 - **Loading**: a clock on the tab and a 2 px line over the top of the page. The line stands for steps that
@@ -504,6 +577,8 @@ with "Failed to create hard link"). It is in `<home>/.appdata/lara/cache/WebKitC
 | Ctrl+L | edit the address; Enter loads, Escape leaves |
 | Ctrl+R, F5 | reload or stop |
 | Ctrl+J | the downloads list |
+| Ctrl+H, Ctrl+Shift+O | History, Bookmarks |
+| Ctrl+D | bookmark the page |
 | Alt+Left, Alt+Right | back, forward |
 | Ctrl+F | find in the page: a find bar under the toolbar (the page starts below it), found as typed, "1 of 2" beside the field, up/down and close buttons; Enter or F3 next, Shift+Enter or Shift+F3 previous, Escape closes (`app/find.rs`) |
 | Ctrl+=, Ctrl+-, Ctrl+0 | zoom the tab's page in, out, back to 100% (50% to 300%) |
@@ -534,21 +609,22 @@ is a new tab nobody used; a page in full screen leaves it first. Links are taken
 The sender is not trusted: only the first address of the list is used, only `http` and `https`, at most 8 KB.
 Anything else is dropped without a message.
 
-**Settings** (a tab, from the menu button). One panel, "General":
+**Settings** (a tab, from the menu button). Like History and Bookmarks it has no toolbar, and a sidebar:
 
-| Row | Effect |
-|---|---|
-| Search engine | DuckDuckGo (default) or Google |
-| Reopen tabs at start | off by default; when on, the addresses of the open pages are kept and opened at the next start without addresses |
+| Part | Row | Effect |
+|---|---|---|
+| General > Search | Search engine | DuckDuckGo (default) or Google |
+| General > Search | Search suggestions | off at first, see above |
+| General > Start | On start | "New tab" (default) or "Last tabs": the open addresses are kept and opened at the next start without addresses |
+| Privacy > Data | History, cookies and cache | `Clear...`, after a question |
+| Performance > Graphics | Use graphics card | only in a `GPU=1` build; from the next start |
 
-The drawn "Downloads" panel (Save to, Ask for each file) and "Privacy" panel (Clear history and cookies) are
-left out: nothing of them works yet. There is one place to save to, there is no file dialog, and the protocol has
-no message that clears its data yet.
+The drawn parts for passwords, sites, downloads, appearance and the other rows are later phases and are not shown.
 
-The browser keeps two files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`), readable by
-their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen = on|off`, one per line) and, while
-reopening is on, `tabs` (one address per line). Turning it off deletes `tabs`. History and cookies are the
-engine's, kept by `lara-web` in the same folder. A MeoOS settings screen that sets the search engine would write the `search`
+The browser keeps its files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`; on MeoOS the app's data folder),
+readable by their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen`, `suggest`, `gpu` = `on|off`, one
+per line), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (one address per line). Turning it
+off deletes `tabs`. Cookies and site data are the engine's, kept by `lara-web`. A MeoOS settings screen that sets the search engine would write the `search`
 line.
 
 **Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
@@ -601,8 +677,7 @@ Desktop asked, allowed, drawn; `<home>/plain.html` refused without a question.
 - The X11 form sends only the band of rows that changed.
 - The engine says that a load failed, and whether the certificate was refused (`LOAD_FAILED`). It does not say
   why otherwise, so the browser looks itself.
-- Questions of a page that the browser cannot ask yet (alert, confirm, prompt, drop-down list, date,
-  password of a server) are answered with a refusal, so the page does not wait forever.
+- Permission requests are answered with a refusal, so the page does not wait forever.
 
 Sizes of the browser alone, not yet tokens of [design-system.md](design-system.md): tab width 160, shrunk
 widths 64 and 96, new-tab button 24, close button 16, address caret 14.
@@ -714,8 +789,9 @@ platform.
 
 ## Not done
 
-- Sound on MeoOS (not tested). Video was tested without a window only ([above](#the-library-package-webkit)).
-- Search suggestions, history list, bookmarks, private tabs, clearing history, cookies and the disk cache.
-- Pictures on the clipboard, input methods (IME), dead keys, HiDPI, cursor shapes, tooltips, blinking caret.
-- Alerts and other questions of a page are refused, so `<select>` lists do not open.
+- Sound and video on the PC and on x86-64 (tested in ARM64 QEMU only, below).
+- Private tabs and windows, pinned tabs, the bookmarks bar, bookmark import, the new tab page, passwords,
+  permissions (camera, location, notifications): later phases.
+- Choosing several files at once, date and colour fields.
+- Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.
