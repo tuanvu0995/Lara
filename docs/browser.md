@@ -36,7 +36,7 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | `rust/browser/src/engine/` | the connection to `lara-web`: the protocol, the views' state and the shared pictures |
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
 | `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
-| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), `main.c` |
+| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), sign-in forms (`logins.c`), `main.c` |
 | `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as `tools/c3pkg.py` reads it |
 
 ## Protocol between `lara` and `lara-web`
@@ -73,6 +73,7 @@ neither side waits for the other.
 | `CLEAR_SITE` | forget one host's cookies and site data |
 | `SLEEP`, `WAKE` | give up a tab's page, load it again ([sleeping tabs](#sleeping-tabs)) |
 | `FILTER`, `FETCH` | the block rules, and fetching a block list ([tracker blocking](#blocking-trackers-and-ads), off by default) |
+| `LOGIN_FILL`, `LOGIN_CHECK` | fill the sign-in form last offered, if its document is of the origin given; is a password field still shown ([passwords](#passwords)) |
 
 | `lara-web` sends | Meaning |
 |---|---|
@@ -98,6 +99,7 @@ neither side waits for the other.
 | `NOTIFICATION` | a page posts a notification: title and text |
 | `FETCHED`, `FILTERED` | a block list was fetched; the block rules are in use |
 | `SLEPT` | the page of `SLEEP` is given up, or stays because something in it would be lost |
+| `LOGIN_FIELD`, `LOGIN_SENT`, `LOGIN_CHECKED` | a click in a sign-in field; a sign-in form the user sent; whether a password field is shown ([passwords](#passwords)) |
 
 Rules:
 
@@ -539,6 +541,60 @@ Escape, a notification on the screen, the kept choice after a restart, the site'
 pop-ups and autoplay blocked and allowed, refusal in a private window, Settings > Sites and `Reset`, light and dark.
 Not checked: a notification from a service worker or a background tab, x86-64, the PC.
 
+## Passwords
+
+Lara keeps no password. KeyApp, the system's encrypted vault, does (MeoOS docs/keyapp-design.md, "Web passwords"):
+Lara asks it to save one login or to give one back, and the user answers in a window of KeyApp that Lara does not
+draw or control. The system takes such a question only from the main program of a vendor-signed package, with the
+focus and after a click or key press: one press for one save, a fresh unused one for a fill. Lara uses the calls of
+`include/keyapp.h` directly (`platform/senos_system.rs`): `meokit::keyapp` needs the toolkit's window, which Lara
+does not use. The X11 build has no passwords.
+
+**Saving.** The user sends a sign-in form (Enter in a field, or a click on a button, with a password filled in).
+Nothing is asked yet. Every 0.6 s, for up to 25 s, Lara asks the engine whether a password field is still shown;
+twice "no" in a row means the site took the sign-in, whether it loaded another page or only removed the form. Then
+KeyApp asks "Save password?" (or "Update password?") with `Never`, `Not now` and `Save`. A failed sign-in keeps its
+field and is forgotten when the time is over. Switching to another tab, or closing it, drops it.
+
+**Filling.** A click in the name or password field of a sign-in form (one password field, not a
+`new-password` one) shows the accounts saved for exactly this origin under the field. Choosing one, with the pointer
+or with Down and Enter, asks KeyApp, which asks "Fill password?"; on `Fill` the two fields are set. Nothing is
+filled without that. Any other key, a click elsewhere, scrolling, leaving the tab or loading a page closes the list
+and takes a waiting question back.
+
+**Rules.**
+
+- `https` only. KeyApp would also keep `http` logins; Lara never asks for one.
+- The origin is taken from the address the engine has committed, never from the page. The page's own word
+  (`location.origin`) must agree with it, and is checked once more at the moment of filling, together with the tab in
+  front and its count of loads. Matching is exact: no subdomain, no other port.
+- The script that reads and fills forms runs in a script world of its own, which the page cannot see or call, and
+  only in the top document: **frames get neither, of the same origin or another**.
+- It acts only on events with `isTrusted`, so a page cannot make a question appear with `click()`,
+  `requestSubmit()` or made-up events; `lara-web` takes its message only within 2 s of input it delivered to that
+  view, and `lara` only within 2 s of input it sent to a page.
+- A private window neither saves nor offers to fill.
+- A password is in Lara's two processes only while it is on its way: from sending the form until KeyApp has been
+  asked, or from KeyApp's answer until the engine has it. Lara's copies are cleared; copies inside WebKit, GLib and
+  JavaScript are not. Nothing is logged.
+- The file `logins` holds, for the list under a field, the origin and account name of each login KeyApp saved or
+  filled for Lara, and the sites answered with `Never`. No passwords. A login removed in KeyApp is forgotten at the
+  next try to fill it. Clearing browsing data leaves this file.
+
+**Settings > Passwords**: `Offer to save` and `Fill sign-in forms` (both on), where the passwords are, and the sites
+never asked about, each with `Reset`.
+
+Differences from the drawings: the question to save is KeyApp's own window. The list has no "Manage passwords..."
+row and Settings no `Open KeyApp` button, because an app has no call that opens KeyApp (launching an app needs the
+Automation permission, which Lara does not ask for).
+
+Not handled: sign-in forms in frames or in shadow trees; forms that ask for the name and the password on separate
+pages (saved with the name the password page shows, if any, and not offered until a password field is there); a
+login saved from another browser profile, or before the `logins` file was lost, is not offered until it is saved
+again. A page that hides the form for a moment and then shows an error can be offered for saving although the
+sign-in failed. Typing a saved password by hand asks "Update password?" even when it is unchanged, since Lara cannot
+know that.
+
 ## Sleeping tabs
 
 A tab that has not been in front for a while gives its page up: the web process is ended and its memory is free.
@@ -782,16 +838,17 @@ Anything else is dropped without a message.
 | General > Search | Search suggestions | off at first, see above |
 | General > Start | On start | "New tab" (default) or "Last tabs": the open addresses are kept and opened at the next start without addresses |
 | Privacy > Data | History, cookies and cache | `Clear...`, after a question |
+| Passwords > KeyApp | Offer to save, Fill sign-in forms | switches, on at first ([passwords](#passwords)) |
 | Privacy > Protection | Block trackers and ads | switch, off at first ([blocking](#blocking-trackers-and-ads)) |
 | Sites > Permissions | Notifications, Pop-ups, Autoplay sound | for all sites ([above](#what-sites-may-do)) |
 | Sites > Allowed or blocked | one row per host | `Reset` |
 | Performance > Graphics | Use graphics card | only in a `GPU=1` build; from the next start |
 
-The drawn parts for passwords, downloads, appearance and the other rows are later phases and are not shown.
+The drawn parts for downloads, appearance and the other rows are later phases and are not shown.
 
 The browser keeps its files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`; on MeoOS the app's data folder),
 readable by their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen`, `suggest`, `gpu` = `on|off`, one
-per line), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (one address per line). Turning it
+per line), `logins` ([passwords](#passwords)), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (one address per line). Turning it
 off deletes `tabs`. Cookies and site data are the engine's, kept by `lara-web`. A MeoOS settings screen that sets the search engine would write the `search`
 line.
 
@@ -961,7 +1018,7 @@ platform.
 
 - Anything on x86-64 or on the PC: the pages, windows, tabs, downloads and site permissions of 2027-01-01 were
   tested in ARM64 QEMU only.
-- Passwords, camera, microphone and location, reading view, printing: later phases.
+- Camera, microphone and location, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.
