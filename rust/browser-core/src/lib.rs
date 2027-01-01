@@ -13,6 +13,7 @@ pub mod layout;
 pub mod library;
 pub mod line_edit;
 pub mod load_error;
+pub mod logins;
 pub mod menu;
 pub mod progress;
 pub mod search;

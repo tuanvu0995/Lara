@@ -7,6 +7,7 @@ pub mod senos;
 pub mod x11;
 
 use browser_core::event::Event;
+use browser_core::logins::Secret;
 
 pub trait Window {
     /// The size of the area to draw into.
@@ -90,6 +91,21 @@ pub trait Window {
     /// The next link that another app handed over, if one waits: at start and on `Event::Link`. What is not a web
     /// link is dropped.
     fn take_link(&mut self) -> Option<String> {
+        None
+    }
+    /// Asks KeyApp to keep `password` for `account` at `origin`; the answer is `Event::KeyApp`. The system takes
+    /// it only after a recent click or key press in this window, once for each. The request's number.
+    fn ask_password_save(&mut self, _origin: &str, _account: &str, _password: &str) -> Option<i32> {
+        None
+    }
+    /// Asks KeyApp for the password of `account` at `origin`, right after the user's click or key press.
+    fn ask_password_fill(&mut self, _origin: &str, _account: &str) -> Option<i32> {
+        None
+    }
+    /// Takes a question back; no answer follows.
+    fn cancel_password(&mut self, _request: i32) {}
+    /// The account, and for a fill the password, of a question that was answered yes; once.
+    fn take_password(&mut self) -> Option<(String, Secret)> {
         None
     }
     /// Opens the system's file manager at `path`'s folder with it selected; false if the system refused. Only

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::address::Failure;
 use browser_core::downloads::{Job, Status};
+use browser_core::logins::Secret;
 use browser_core::progress::Step;
 use browser_core::wire::{self, Command, Message, report};
 
@@ -46,6 +47,8 @@ pub struct View {
     pub found: Option<u32>,
     pub playing: bool,
     pub muted: bool,
+    /// How many loads have begun: a question about a page is over when this moves.
+    pub loads: u32,
 }
 
 /// What was right-clicked in a page.
@@ -331,13 +334,17 @@ impl Engine {
                         events.push(EngineEvent::Painted(id, changed));
                     }
                 }
-                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::SLEPT => {
+                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::LOGIN_CHECKED => {
+                    let secret = message.kind == report::LOGIN_SENT;
                     events.push(EngineEvent::Report(
                         id,
                         message.kind,
                         message.value,
                         text_of(message.text),
                     ));
+                    if secret {
+                        running.socket.wipe_received();
+                    }
                 }
                 _ => apply(&mut self.views, id, &message, &mut events),
             }
@@ -556,6 +563,17 @@ impl Engine {
         self.send(Command::Mute, view, [i32::from(muted), 0, 0, 0], "")
     }
 
+    /// Fills the sign-in form that the view last offered, if its document is still of `origin`.
+    pub fn login_fill(&mut self, view: u64, origin: &str, account: &str, password: &str) -> Result<(), Error> {
+        let text = Secret::new(&format!("{origin}\n{account}\n{password}"));
+        self.send(Command::LoginFill, view, [0; 4], text.as_str())
+    }
+
+    /// Asks whether the view still shows a password field.
+    pub fn login_check(&mut self, view: u64) -> Result<(), Error> {
+        self.send(Command::LoginCheck, view, [0; 4], "")
+    }
+
     /// Writes the view's page into the file at `path`; `EngineEvent::Saved` says when.
     pub fn save_page(&mut self, view: u64, number: i32, path: &str) -> Result<(), Error> {
         self.send(Command::SavePage, view, [number, 0, 0, 0], path)
@@ -719,6 +737,7 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
                     match first {
                         0 => view.step = Step::Idle,
                         1 => {
+                            view.loads = view.loads.wrapping_add(1);
                             view.step = Step::Started;
                             view.hovered_link = None;
                             view.failure = None;

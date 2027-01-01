@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 5
+#define LARA_PROTOCOL 6
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -58,6 +58,8 @@ enum {
     LARA_FILTER,      /* 1: block trackers, 1: the rules are new; text: the file of rules */
     LARA_FETCH,       /* serial; text: https address, newline, the file to write */
     LARA_CLEAR_SITE,  /* text: a host whose cookies and data are removed */
+    LARA_LOGIN_FILL,  /* text: "origin\naccount\npassword", for the sign-in form last offered */
+    LARA_LOGIN_CHECK, /* is a password field still shown? (answered with LARA_LOGIN_CHECKED) */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -99,6 +101,10 @@ enum {
     LARA_FETCHED,     /* the serial of LARA_FETCH, 1: written */
     LARA_FILTERED,    /* 1: the block rules are in use, 0: they could not be compiled */
     LARA_SLEPT,       /* 1: the view's page is given up, 0: it holds something that would be lost and stays */
+    LARA_LOGIN_FIELD, /* a click in a field of a sign-in form: x, y, width, height in the view; text:
+                       * "committed address\norigin" (the document's own word for it) */
+    LARA_LOGIN_SENT,  /* the user sent a sign-in form; text: "committed address\norigin\naccount\npassword" */
+    LARA_LOGIN_CHECKED, /* 1: a password field is still shown; text: the committed address */
 };
 
 /* LARA_ASK: value[2] and the text */

@@ -228,6 +228,7 @@ impl<W: Window> App<W> {
                             Section::General => "gear",
                             Section::Appearance => "sun",
                             Section::Privacy => "shield",
+                            Section::Passwords => "key",
                             Section::Sites => "lock",
                             Section::Performance => "chart",
                         };
@@ -254,6 +255,7 @@ impl<W: Window> App<W> {
             button: "Edit list...".len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD,
             hosts: self.listed_hosts().len(),
             gpu: HAS_GPU,
+            never: self.logins.refused().len(),
         };
         let area = library::content(self.layout.page, library::SETTINGS_SIDEBAR_W);
         settings::panels(area, self.more.own.section, shape)
@@ -263,7 +265,8 @@ impl<W: Window> App<W> {
     fn end_of(control: Control, at_end: Rect) -> Rect {
         let name = match control {
             Control::ClearData => "Clear...",
-            Control::Host(_) => "Reset",
+            Control::Host(_) | Control::NeverSaved(_) => "Reset",
+            Control::SavedPasswords => "In KeyApp",
             _ => return at_end,
         };
         let w = name.len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD;
@@ -418,6 +421,19 @@ impl<W: Window> App<W> {
                 self.save_settings();
             }
             Control::ClearData => self.ask_clear()?,
+            Control::SavePasswords => {
+                self.settings.save_passwords = !self.settings.save_passwords;
+                self.save_settings();
+            }
+            Control::FillPasswords => {
+                self.settings.fill_passwords = !self.settings.fill_passwords;
+                self.save_settings();
+            }
+            Control::SavedPasswords => {}
+            Control::NeverSaved(index) => {
+                self.logins.ask_again(index);
+                self.save_logins();
+            }
         }
         Ok(())
     }
@@ -758,6 +774,11 @@ impl<W: Window> App<W> {
                 let hosts = self.listed_hosts();
                 let name = match row.control {
                     Control::Host(index) => hosts.get(index).map_or("", String::as_str),
+                    Control::NeverSaved(index) => self
+                        .logins
+                        .refused()
+                        .get(index)
+                        .map_or("", |site| site.trim_start_matches("https://")),
                     control => control.name(),
                 };
                 painter.text(BODY, row.row.x, row.row.y, row.row.h, name, t.text);
@@ -809,6 +830,17 @@ impl<W: Window> App<W> {
                     }
                     Control::NeverSleep => {
                         asks::draw_button(painter, t, at, "Edit list...", false, at.contains(x, y));
+                    }
+                    Control::SavePasswords => self.draw_switch(painter, at, self.settings.save_passwords),
+                    Control::FillPasswords => self.draw_switch(painter, at, self.settings.fill_passwords),
+                    Control::SavedPasswords => {
+                        // A value, not a button: no call opens KeyApp for an app.
+                        let value = "In KeyApp";
+                        let x = at.x + at.w - value.len() as i32 * gfx::advance(BODY);
+                        painter.text(BODY, x, row.row.y, row.row.h, value, t.text);
+                    }
+                    Control::NeverSaved(_) => {
+                        asks::draw_button(painter, t, at, "Reset", false, at.contains(x, y));
                     }
                 }
             }

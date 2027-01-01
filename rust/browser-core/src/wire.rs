@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 5;
+pub const PROTOCOL: i32 = 6;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -61,6 +61,10 @@ pub enum Command {
     Fetch,
     /// The text: a host.
     ClearSite,
+    /// The text: origin, newline, account, newline, password, for the sign-in form last offered.
+    LoginFill,
+    /// Asks whether a password field is still shown (`report::LOGIN_CHECKED`).
+    LoginCheck,
 }
 
 /// Numbers of what the engine sends.
@@ -110,6 +114,13 @@ pub mod report {
     pub const FILTERED: u32 = 129;
     /// value[0] = 1: the page of `Command::Sleep` is given up, 0: it would lose something and stays.
     pub const SLEPT: u32 = 130;
+    /// A click in a field of a sign-in form: value = its rectangle in the view; text: committed address, newline,
+    /// the document's origin.
+    pub const LOGIN_FIELD: u32 = 131;
+    /// The user sent a sign-in form. Text: committed address, origin, account, password, a line each.
+    pub const LOGIN_SENT: u32 = 132;
+    /// value[0] = 1: a password field is still shown; text: committed address.
+    pub const LOGIN_CHECKED: u32 = 133;
 }
 
 /// The side of a page's icon (`report::ICON`).

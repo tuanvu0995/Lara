@@ -49,6 +49,7 @@ impl<W: Window> App<W> {
         }
         self.finish_copy()?;
         self.sleep_idle_tabs()?;
+        self.sync_passwords()?;
         self.sync_more();
         Ok(())
     }

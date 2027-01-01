@@ -32,6 +32,7 @@ mod menus;
 mod more;
 mod newtab;
 mod own_pages;
+mod passwords;
 pub mod settings;
 mod shared;
 mod sites;
@@ -42,6 +43,7 @@ mod title_bar;
 mod top_menus;
 mod window;
 
+use browser_core::logins::Logins;
 use browser_core::menu::Menu;
 use browser_core::search;
 use browser_core::settings::Settings;
@@ -150,6 +152,8 @@ pub struct App<W: Window> {
     gained_focus: bool,
     closed: Vec<Closed>,
     sites: Sites,
+    /// The accounts saved in KeyApp by name, and the sites never asked about.
+    logins: Logins,
     blocking: blocking::Blocking,
     /// What the lines of the top bar's menus do, as last given to the system.
     menu_actions: Vec<Option<top_menus::Action>>,
@@ -210,6 +214,7 @@ impl<W: Window> App<W> {
             gained_focus: false,
             closed: Vec::new(),
             sites: Sites::default(),
+            logins: Logins::default(),
             blocking: blocking::Blocking::default(),
             menu_actions: Vec::new(),
             more: more::More::default(),
@@ -557,7 +562,7 @@ impl<W: Window> App<W> {
             return Ok(());
         }
         match event {
-            Event::FilePicked => {}
+            Event::FilePicked | Event::KeyApp { .. } => {}
             Event::Close => self.quit = true,
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
@@ -699,6 +704,9 @@ impl<W: Window> App<W> {
         let Some(view) = self.view() else {
             return Ok(());
         };
+        if button.is_some() {
+            self.more.passwords.acted = Some(Instant::now());
+        }
         // The numbers of protocol.h: the button that changed, and the modifier bits of the buttons held.
         let button = button.map_or(0, |button| match button {
             Button::Left => 1,
@@ -830,6 +838,9 @@ impl<W: Window> App<W> {
                         self.edit_page(Edit::Paste)?;
                     }
                     return Ok(());
+                }
+                if pressed {
+                    self.more.passwords.acted = Some(Instant::now());
                 }
                 let value = [
                     i32::from(pressed),

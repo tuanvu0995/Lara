@@ -23,10 +23,14 @@ pub struct Settings {
     pub sleep: bool,
     /// The minutes a tab is idle before it sleeps; 0 means `SLEEP_USUAL`.
     pub sleep_minutes: u32,
+    /// Offer to keep a password in KeyApp after a sign-in.
+    pub save_passwords: bool,
+    /// Offer a saved password at a sign-in form.
+    pub fill_passwords: bool,
 }
 
 impl Default for Settings {
-    /// Everything is off or the first choice, but idle tabs sleep.
+    /// Everything is off or the first choice, but idle tabs sleep and passwords are offered.
     fn default() -> Self {
         Self {
             search: Engine::default(),
@@ -38,6 +42,8 @@ impl Default for Settings {
             block: false,
             sleep: true,
             sleep_minutes: 0,
+            save_passwords: true,
+            fill_passwords: true,
         }
     }
 }
@@ -65,6 +71,8 @@ impl Settings {
                 ("bar", value) => settings.bar = value == "on",
                 ("blank_tab", value) => settings.blank_tab = value == "on",
                 ("block", value) => settings.block = value == "on",
+                ("save_passwords", value) => settings.save_passwords = value != "off",
+                ("fill_passwords", value) => settings.fill_passwords = value != "off",
                 ("sleep", value) => settings.sleep = value != "off",
                 ("sleep_after", value) => {
                     settings.sleep_minutes = value
@@ -91,7 +99,7 @@ impl Settings {
     pub fn to_text(self) -> String {
         let word = |on| if on { "on" } else { "off" };
         format!(
-            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\nbar = {}\nblank_tab = {}\nblock = {}\nsleep = {}\nsleep_after = {}\n",
+            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\nbar = {}\nblank_tab = {}\nblock = {}\nsleep = {}\nsleep_after = {}\nsave_passwords = {}\nfill_passwords = {}\n",
             self.search.name(),
             word(self.reopen),
             word(self.suggest),
@@ -100,7 +108,9 @@ impl Settings {
             word(self.blank_tab),
             word(self.block),
             word(self.sleep),
-            self.sleep_after()
+            self.sleep_after(),
+            word(self.save_passwords),
+            word(self.fill_passwords)
         )
     }
 }
@@ -129,15 +139,17 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
+    Passwords,
     Sites,
     Performance,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 6] = [
         Section::General,
         Section::Appearance,
         Section::Privacy,
+        Section::Passwords,
         Section::Sites,
         Section::Performance,
     ];
@@ -147,6 +159,7 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
+            Section::Passwords => "Passwords",
             Section::Sites => "Sites",
             Section::Performance => "Performance",
         }
@@ -171,6 +184,12 @@ pub enum Control {
     Sleep,
     SleepAfter,
     NeverSleep,
+    SavePasswords,
+    FillPasswords,
+    /// Where the passwords are: a row that only says so.
+    SavedPasswords,
+    /// A site that is never asked about, by its place in the list.
+    NeverSaved(usize),
 }
 
 impl Control {
@@ -190,6 +209,10 @@ impl Control {
             Control::Sleep => "Put idle tabs to sleep",
             Control::SleepAfter => "After",
             Control::NeverSleep => "Never sleep",
+            Control::SavePasswords => "Offer to save",
+            Control::FillPasswords => "Fill sign-in forms",
+            Control::SavedPasswords => "Saved passwords",
+            Control::NeverSaved(_) => "",
         }
     }
 }
@@ -219,6 +242,8 @@ pub struct Shape {
     pub hosts: usize,
     /// The build can use the graphics card.
     pub gpu: bool,
+    /// Sites that are never asked about their password.
+    pub never: usize,
 }
 
 /// The panels of a section, in the area beside the sidebar. Rows below the area's bottom are left out.
@@ -233,6 +258,18 @@ pub fn panels(area: Rect, section: Section, shape: Shape) -> Vec<Panel> {
             ("Data", vec![Control::ClearData]),
             ("Protection", vec![Control::Block]),
         ],
+        Section::Passwords => {
+            let rows = vec![
+                Control::SavePasswords,
+                Control::FillPasswords,
+                Control::SavedPasswords,
+            ];
+            let mut panels = vec![("KeyApp", rows)];
+            if shape.never > 0 {
+                panels.push(("Never saved", (0..shape.never).map(Control::NeverSaved).collect()));
+            }
+            panels
+        }
         Section::Sites => {
             let all = Permission::SHOWN.into_iter().map(Control::Permission).collect();
             let mut panels = vec![("Permissions", all)];
@@ -295,8 +332,14 @@ pub fn panels(area: Rect, section: Section, shape: Shape) -> Vec<Panel> {
                     | Control::Gpu
                     | Control::BookmarksBar
                     | Control::Block
-                    | Control::Sleep => (SWITCH_W, SWITCH_H),
-                    Control::ClearData | Control::NeverSleep | Control::Host(_) => (shape.button, CHOICE_H),
+                    | Control::Sleep
+                    | Control::SavePasswords
+                    | Control::FillPasswords => (SWITCH_W, SWITCH_H),
+                    Control::ClearData
+                    | Control::NeverSleep
+                    | Control::Host(_)
+                    | Control::SavedPasswords
+                    | Control::NeverSaved(_) => (shape.button, CHOICE_H),
                 };
                 let at_end = Rect {
                     x: row.x + row.w - width,
@@ -335,6 +378,8 @@ mod tests {
             block: true,
             sleep: true,
             sleep_minutes: 5,
+            save_passwords: false,
+            fill_passwords: false,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
         assert_eq!(Settings::parse(""), Settings::default());
@@ -349,7 +394,9 @@ mod tests {
                 blank_tab: false,
                 block: false,
                 sleep: true,
-                sleep_minutes: 0
+                sleep_minutes: 0,
+                save_passwords: true,
+                fill_passwords: true,
             }
         );
         assert!(!Settings::parse("gpu = yes").gpu);
@@ -361,6 +408,7 @@ mod tests {
         button: 66,
         hosts: 0,
         gpu: false,
+        never: 0,
     };
 
     #[test]

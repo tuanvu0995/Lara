@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use browser_core::address;
 use browser_core::bookmarks::Bookmarks;
 use browser_core::history::History;
+use browser_core::logins::Logins;
 use browser_core::search::Engine as Search;
 use browser_core::settings::Settings;
 use browser_core::sites::Sites;
@@ -132,6 +133,7 @@ impl Store {
             history: History::parse(&self.read("history")),
             marks: Bookmarks::parse(&self.read("bookmarks")),
             sites: Sites::parse(&self.read("sites")),
+            logins: Logins::parse(&self.read("logins")),
             icons,
             ..Shared::default()
         }

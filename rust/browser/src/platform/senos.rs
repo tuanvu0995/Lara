@@ -7,6 +7,7 @@ use std::ffi::{CString, c_char, c_long};
 use std::time::Instant;
 
 use browser_core::event::{Button, Event, Key, Modifiers};
+use browser_core::logins::Secret;
 
 use super::{Folder, Window};
 
@@ -35,6 +36,8 @@ const SBX_FILES_DESKTOP: c_long = 13;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
 /// `WIN_CTL` 15: `win_set_cursor`.
 const CTL_CURSOR: c_long = 15;
+/// `WIN_EV_KEYAPP`.
+const EV_KEYAPP: u8 = 28;
 /// `WIN_EV_FILE_PICKED`.
 const EV_FILE_PICKED: u8 = 25;
 const SHOW_IN_FILES: c_long = 0x103F;
@@ -408,6 +411,10 @@ impl SenosWindow {
             EV_THEME => Event::Theme { dark: raw.down != 0 },
             EV_HANDOFF => Event::Link,
             EV_FILE_PICKED => Event::FilePicked,
+            EV_KEYAPP => Event::KeyApp {
+                request: raw.key as i32,
+                result: raw.button,
+            },
             EV_MENU => Event::Menu(raw.key),
             EV_RESIZE => {
                 let mut surface = Surface::default();
@@ -477,6 +484,22 @@ impl Window for SenosWindow {
 
     fn end_save(&mut self, file: std::fs::File, keep: bool) -> bool {
         system::end_save(file, keep)
+    }
+
+    fn ask_password_save(&mut self, origin: &str, account: &str, password: &str) -> Option<i32> {
+        system::ask_password(self.id, system::KEYAPP_SAVE, origin, account, password)
+    }
+
+    fn ask_password_fill(&mut self, origin: &str, account: &str) -> Option<i32> {
+        system::ask_password(self.id, system::KEYAPP_FILL, origin, account, "")
+    }
+
+    fn cancel_password(&mut self, request: i32) {
+        system::cancel_password(self.id, request);
+    }
+
+    fn take_password(&mut self) -> Option<(String, Secret)> {
+        system::take_password(self.id)
     }
 
     fn take_file(&mut self) -> Option<(std::fs::File, String)> {

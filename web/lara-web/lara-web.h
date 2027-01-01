@@ -33,6 +33,15 @@ void lara_ask_pointer_over(uint32_t id);
 void lara_ask_suggest(int serial, const char *url);
 void lara_ask_clear(void);
 
+/* logins.c: sign-in forms of https pages; what was sent, and the fill that lara asks for. */
+void lara_logins_init(WebKitUserContentManager *content);
+void lara_logins_fill(WebKitWebView *web, const char *text);
+void lara_logins_check(WebKitWebView *web, uint32_t view);
+/* views.c: the view that has just had a click or key of the user, its committed address and zoom; and the
+ * committed address of a view that still is `web`, or NULL. */
+gboolean lara_views_acting(uint32_t *view, const char **address, double *zoom);
+const char *lara_views_address(uint32_t id, const WebKitWebView *web);
+
 /* downloads.c: follows the downloads of a session; pause, resume, cancel, retry and the folder's answer. */
 void lara_downloads_follow(WebKitNetworkSession *session);
 void lara_downloads_handle(const struct lara_header *header, WebKitNetworkSession *fallback, const char *agent);

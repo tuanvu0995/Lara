@@ -16,6 +16,7 @@ struct view {
     int acted;              /* since the page came: 1 clicked in, 2 typed in */
     gboolean posted;        /* the page answers a form that was sent: loading it again would send it again */
     char *post;             /* the address of a POST that is loading */
+    char *address;          /* of the document that is committed */
     gboolean muted;
     int zoom;               /* percent; 0: as made */
     gboolean scroll_back;   /* to scroll_x, scroll_y once the page is there again */
@@ -34,6 +35,37 @@ static GHashTable *views; /* id -> struct view */
 static uint32_t last_opened = LARA_OPENED_BASE;
 
 static struct view *view_of(uint32_t id) { return g_hash_table_lookup(views, GUINT_TO_POINTER(id)); }
+
+/* The view of the user's last click or key, and when: a sign-in script's message is taken as that view's only for
+ * a little while after it (the script speaks only in answer to such an event). */
+#define ACTING_MS 2000
+static uint32_t acting_view;
+static gint64 acting_since;
+
+static void acting(uint32_t id)
+{
+    acting_view = id;
+    acting_since = g_get_monotonic_time();
+}
+
+gboolean lara_views_acting(uint32_t *id, const char **address, double *zoom)
+{
+    struct view *view = view_of(acting_view);
+    /* a private window neither saves nor fills */
+    if (!view || !view->web || view->private || !view->address ||
+        g_get_monotonic_time() - acting_since > ACTING_MS * G_TIME_SPAN_MILLISECOND)
+        return FALSE;
+    *id = view->id;
+    *address = view->address;
+    *zoom = webkit_web_view_get_zoom_level(view->web);
+    return TRUE;
+}
+
+const char *lara_views_address(uint32_t id, const WebKitWebView *web)
+{
+    struct view *view = view_of(id);
+    return view && view->web == web ? view->address : NULL;
+}
 
 /* ---- what a view reports ---- */
 
@@ -129,6 +161,8 @@ static void on_load_changed(WebKitWebView *web, WebKitLoadEvent event, struct vi
     if (event == WEBKIT_LOAD_COMMITTED) {
         apply_popups(web);
         view->acted = 0;
+        g_free(view->address);
+        view->address = g_strdup(webkit_web_view_get_uri(web));
         view->posted = view->post && !g_strcmp0(view->post, webkit_web_view_get_uri(web));
         g_clear_pointer(&view->post, g_free);
     }
@@ -315,6 +349,7 @@ static void view_let_go(struct view *view)
     if (!view->web) return;
     g_signal_handlers_disconnect_by_data(view->web, view);
     view->finding = FALSE; /* the find controller goes with the web view */
+    g_clear_pointer(&view->address, g_free);
     g_clear_object(&view->web);
 }
 
@@ -324,6 +359,7 @@ static void view_free(gpointer data)
     view_let_go(view);
     g_clear_pointer(&view->asleep, webkit_web_view_session_state_unref);
     g_free(view->post);
+    g_free(view->address);
     if (view->private && !--private_views) g_clear_object(&private_session);
     g_free(view);
 }
@@ -702,10 +738,16 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     case LARA_SLEEP:     sleep_view(view); break;
     case LARA_POINTER:
         if ((v[0] & 0xff) == LARA_PTR_DOWN && !view->acted) view->acted = 1;
+        /* the press and its release make the click */
+        if ((v[0] & 0xff) == LARA_PTR_DOWN || (v[0] & 0xff) == LARA_PTR_UP) acting(view->id);
         lara_ask_pointer_over(view->id);
         pointer(wpe, v);
         break;
     case LARA_ANSWER:    lara_ask_answer(web, h, text); break;
+    case LARA_LOGIN_FILL:
+        if (!view->private) lara_logins_fill(web, text);
+        break;
+    case LARA_LOGIN_CHECK: lara_logins_check(web, view->id); break;
     case LARA_MUTE:      webkit_web_view_set_is_muted(web, v[0] != 0); break;
     case LARA_SAVE_PAGE: save_page(view, v[0], text); break;
     case LARA_SCROLL:
@@ -716,6 +758,7 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     case LARA_KEY:
         /* a character, or one taken away */
         if (v[0] && (v[1] < 0xff00 || v[1] == 0xff08 || v[1] == 0xffff)) view->acted = 2;
+        acting(view->id);
         key(wpe, v);
         break;
     case LARA_EDIT: {
@@ -765,6 +808,7 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     webkit_settings_set_javascript_can_open_windows_automatically(popup_settings, TRUE);
     content = webkit_user_content_manager_new();
     lara_ask_init(session, content);
+    lara_logins_init(content);
     lara_sites_init(session, content, cache_dir);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);
 }

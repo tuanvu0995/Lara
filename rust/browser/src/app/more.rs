@@ -46,6 +46,7 @@ pub(super) struct More {
     /// Saves that wait for the engine to write the page.
     pub saving: Vec<super::files::Saving>,
     pub own: OwnState,
+    pub passwords: super::passwords::Passwords,
     pub history: History,
     pub marks: Bookmarks,
     /// The sites' pictures by host, for the lists of pages.
@@ -166,7 +167,7 @@ impl<W: Window> App<W> {
             .tooltip
             .since
             .map(|since| TOOLTIP_DELAY.saturating_sub(since.elapsed()));
-        [save, tooltip].into_iter().flatten().min()
+        [save, tooltip, self.passwords_wait()].into_iter().flatten().min()
     }
 
     fn pointer_shape(&self) -> i32 {
@@ -180,7 +181,7 @@ impl<W: Window> App<W> {
         if self.suggestions_open_at(x, y) {
             return 0;
         }
-        if self.site_takes(x, y) {
+        if self.site_takes(x, y) || self.over_password_offer(x, y) {
             return 0;
         }
         if self.own_field_at(x, y) {
@@ -223,6 +224,9 @@ impl<W: Window> App<W> {
             report::NOTIFICATION => self.page_notifies(view, &text),
             report::FETCHED => self.list_fetched(value[0], value[1] != 0)?,
             report::SLEPT => self.slept(view, value[0] != 0),
+            report::LOGIN_FIELD => self.login_field(view, value, &text),
+            report::LOGIN_SENT => self.login_sent(view, text),
+            report::LOGIN_CHECKED => self.login_checked(view, value[0] != 0, &text),
             report::FILTERED => {
                 self.blocking.failed |= value[0] == 0;
                 self.dirty = true;
@@ -307,11 +311,17 @@ impl<W: Window> App<W> {
             }
             _ => {}
         }
+        // KeyApp answers whatever is open.
+        if matches!(event, Event::KeyApp { .. }) {
+            return self.password_event(event);
+        }
         // An open menu or list of the core is in front of all of these.
         if self.menu.is_some() || self.downloads.open || self.list_open() {
+            self.close_offer();
             return Ok(false);
         }
-        if self.box_event(event)?
+        if self.password_event(event)?
+            || self.box_event(event)?
             || self.site_event(event)?
             || self.suggestion_event(event)?
             || self.own_page_event(event)?
@@ -375,6 +385,7 @@ impl<W: Window> App<W> {
             || self.suggestions_open()
             || self.more.panel.is_some()
             || self.more.tooltip.shown.is_some()
+            || self.password_offer_open()
     }
 
     /// Draws everything of these over the window; the core draws menus and downloads after it.
@@ -406,5 +417,6 @@ impl<W: Window> App<W> {
         self.draw_boxes(painter);
         self.draw_site_panel(painter);
         self.draw_suggestions(painter);
+        self.draw_password_offer(painter);
     }
 }
