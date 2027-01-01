@@ -818,7 +818,7 @@ impl<W: Window> App<W> {
     pub(super) fn draw_switch(&self, painter: &mut Painter<'_>, switch: Rect, on: bool) {
         let t = self.theme;
         let (fill, border) = if on {
-            (theme::PINK, theme::PINK)
+            (theme::GREEN, theme::GREEN)
         } else {
             (t.surface, t.line)
         };
