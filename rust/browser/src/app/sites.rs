@@ -97,9 +97,14 @@ impl<W: Window> App<W> {
     }
 
     pub(super) fn forget_site(&mut self, host: &str) -> Result<(), Error> {
+        // The block rules are compiled again only when the host was left alone by them.
+        let unblocked = self.sites.of(host, Permission::Trackers) == Choice::Allow;
         self.sites.forget(host);
         self.sites_changed(Permission::Popups)?;
-        self.sites_changed(Permission::Trackers)
+        if unblocked {
+            self.sites_changed(Permission::Trackers)?;
+        }
+        Ok(())
     }
 
     /// A page asks to post notifications: answered from the choices, else with a box. A private window always

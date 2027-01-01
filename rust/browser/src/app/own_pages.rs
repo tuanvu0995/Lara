@@ -395,7 +395,7 @@ impl<W: Window> App<W> {
             Control::Block => {
                 self.settings.block = !self.settings.block;
                 self.save_settings();
-                self.apply_blocking()?;
+                self.apply_blocking(true)?;
             }
             Control::Sleep => {
                 self.settings.sleep = !self.settings.sleep;

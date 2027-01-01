@@ -216,11 +216,21 @@ impl Engine {
             let (width, height) = crate::platform::senos::screen_size();
             format!("{width}x{height}")
         };
+        // The sandbox does not let an app write /tmp, where WebKit compiles the block rules: its temporary files
+        // go into the app's own folder.
+        #[cfg(feature = "senos")]
+        let temporary = std::env::var("C3_APPDATA")
+            .ok()
+            .map(|data| format!("{data}/tmp"))
+            .filter(|folder| std::fs::create_dir_all(folder).is_ok());
         let mut env_entries: Vec<(&str, &str)> = Vec::new();
         #[cfg(feature = "senos")]
         {
             // With a screen WebKit takes its frames from lara-web's 60 Hz clock (web/lara-web/platform.c).
             env_entries.push(("LARA_SCREEN", &screen));
+            if let Some(folder) = &temporary {
+                env_entries.push(("TMPDIR", folder));
+            }
             env_entries.push(("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"));
             env_entries.push(("GIGACAGE_ENABLED", "0"));
             if use_gpu {

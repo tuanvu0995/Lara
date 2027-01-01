@@ -46,13 +46,14 @@ impl<W: Window> App<W> {
     pub fn start_sites(&mut self) -> Result<(), Error> {
         self.send_policy()?;
         if self.settings.block {
-            self.apply_blocking()?;
+            self.apply_blocking(false)?;
         }
         Ok(())
     }
 
-    /// Turns blocking on or off as the settings say, fetching lists that are missing or old.
-    pub(super) fn apply_blocking(&mut self) -> Result<(), Error> {
+    /// Turns blocking on or off as the settings say, fetching lists that are missing or old. The rules are made
+    /// again when the user has just turned it on (`chosen`): sites may have changed while it was off.
+    pub(super) fn apply_blocking(&mut self, chosen: bool) -> Result<(), Error> {
         if !self.settings.block {
             self.blocking.fetching.clear();
             return self.engine.filter(false, false, "");
@@ -61,7 +62,10 @@ impl<W: Window> App<W> {
         let Some(folder) = self.filters_folder() else {
             return Ok(());
         };
-        std::fs::create_dir_all(&folder)?;
+        if std::fs::create_dir_all(&folder).is_err() {
+            self.blocking.failed = true;
+            return Ok(());
+        }
         let fresh = |name: &str| {
             std::fs::metadata(folder.join(name))
                 .and_then(|file| file.modified())
@@ -79,7 +83,7 @@ impl<W: Window> App<W> {
             self.engine.fetch(self.blocking.serial, url, &path)?;
         }
         // What is there already is used meanwhile.
-        let rules = self.rules_path().filter(|path| path.is_file());
+        let rules = self.rules_path().filter(|path| !chosen && path.is_file());
         match rules.as_ref().and_then(|path| path.to_str()) {
             Some(path) => self.engine.filter(true, false, path),
             None => self.rebuild_rules(),
@@ -117,7 +121,11 @@ impl<W: Window> App<W> {
         let Some(json) = blocklist::convert(&lists, allowed) else {
             return Ok(());
         };
-        std::fs::write(&rules, json)?;
+        // A full disk is not a reason to close the browser.
+        if std::fs::write(&rules, json).is_err() {
+            self.blocking.failed = true;
+            return Ok(());
+        }
         match rules.to_str() {
             Some(path) => self.engine.filter(true, true, path),
             None => Ok(()),

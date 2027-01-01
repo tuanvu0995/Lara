@@ -130,8 +130,15 @@ void lara_sites_attach(WebKitWebView *web, uint32_t id)
 
 /* ---- the content filter ---- */
 
+/* Blocking is on: a filter that was still being compiled or loaded when it was turned off is not added. */
+static gboolean filtering;
+
 static void add_filter(WebKitUserContentFilter *filter)
 {
+    if (!filtering) {
+        webkit_user_content_filter_unref(filter);
+        return;
+    }
     webkit_user_content_manager_remove_all_filters(content);
     webkit_user_content_manager_add_filter(content, filter);
     webkit_user_content_filter_unref(filter);
@@ -177,6 +184,7 @@ static void on_loaded(GObject *source, GAsyncResult *result, gpointer data)
 /* Blocking on (changed: the rules in `path` are new and must be compiled again) or off. */
 void lara_sites_filter(gboolean on, gboolean changed, const char *path)
 {
+    filtering = on;
     if (!on) {
         webkit_user_content_manager_remove_all_filters(content);
         return;
@@ -203,7 +211,8 @@ static void on_fetched(GObject *source, GAsyncResult *result, gpointer data)
     if (body && soup_message_get_status(fetch->message) == SOUP_STATUS_OK && g_bytes_get_size(body) <= LIST_MAX) {
         gsize size;
         const char *bytes = g_bytes_get_data(body, &size);
-        written = size && g_file_set_contents(fetch->path, bytes, (gssize)size, NULL);
+        /* A list says what it is on its first line: a sign-in page of a hotel's network must not replace it. */
+        written = size > 8 && !memcmp(bytes, "[Adblock", 8) && g_file_set_contents(fetch->path, bytes, (gssize)size, NULL);
     }
     lara_send(LARA_FETCHED, 0, fetch->serial, written, 0, 0, NULL, -1);
     g_object_unref(fetch->message);
