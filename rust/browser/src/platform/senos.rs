@@ -21,6 +21,8 @@ const WIN_CLOSE: c_long = 0x1011;
 const WIN_SET_TITLE: c_long = 0x1014;
 const WIN_SET_MENUS: c_long = 0x1015;
 const CLIP_SET: c_long = 0x1016;
+/// `C3_notify_post`; the first one asks the user for the permission.
+const NOTIFY_POST: c_long = 0x101B;
 const CLIP_GET: c_long = 0x1017;
 const WIN_SURFACE: c_long = 0x1018;
 const WIN_CTL: c_long = 0x1019;
@@ -514,6 +516,23 @@ impl Window for SenosWindow {
         };
         // SAFETY: The call takes a descriptor that stays open until it returns.
         unsafe { call(SHOW_IN_FILES, [file.as_raw_fd().into(), 0, 0, 0, 0, 0]) == 0 }
+    }
+
+    fn notify(&mut self, title: &str, body: &str) {
+        // SAFETY: Two texts and their lengths; the system cuts what is too long.
+        unsafe {
+            call(
+                NOTIFY_POST,
+                [
+                    title.as_ptr() as c_long,
+                    title.len() as c_long,
+                    body.as_ptr() as c_long,
+                    body.len() as c_long,
+                    0,
+                    0,
+                ],
+            )
+        };
     }
 
     fn take_link(&mut self) -> Option<String> {

@@ -36,3 +36,14 @@ void lara_ask_clear(void);
 /* downloads.c: follows the downloads of a session; pause, resume, cancel, retry and the folder's answer. */
 void lara_downloads_follow(WebKitNetworkSession *session);
 void lara_downloads_handle(const struct lara_header *header, WebKitNetworkSession *fallback, const char *agent);
+
+/* sites.c: pop-ups and autoplay by host, web notifications, the content filter, the block lists and one site's
+ * data. */
+void lara_sites_init(WebKitNetworkSession *session, WebKitUserContentManager *content, const char *cache_dir);
+void lara_sites_attach(WebKitWebView *web, uint32_t id);
+void lara_sites_policy(const char *text);
+gboolean lara_sites_popups(const char *uri);
+void lara_sites_navigate(WebKitPolicyDecision *decision, const char *uri);
+void lara_sites_filter(gboolean on, gboolean changed, const char *path);
+void lara_sites_fetch(int serial, const char *text);
+void lara_sites_clear(const char *host);

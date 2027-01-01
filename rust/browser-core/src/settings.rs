@@ -2,6 +2,7 @@
 
 use crate::layout::Rect;
 use crate::search::Engine;
+use crate::sites::Permission;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Settings {
@@ -16,6 +17,12 @@ pub struct Settings {
     pub bar: bool,
     /// A new tab is blank, not the page of the sites visited most.
     pub blank_tab: bool,
+    /// Block trackers and ads with the downloaded lists.
+    pub block: bool,
+    /// Do not put idle tabs to sleep.
+    pub awake: bool,
+    /// The minutes a tab is idle before it sleeps; 0 means `SLEEP_USUAL`.
+    pub sleep_minutes: u32,
 }
 
 impl Settings {
@@ -40,25 +47,50 @@ impl Settings {
                 ("gpu", value) => settings.gpu = value == "on",
                 ("bar", value) => settings.bar = value == "on",
                 ("blank_tab", value) => settings.blank_tab = value == "on",
+                ("block", value) => settings.block = value == "on",
+                ("sleep", value) => settings.awake = value == "off",
+                ("sleep_after", value) => {
+                    settings.sleep_minutes = value
+                        .parse()
+                        .ok()
+                        .filter(|m| SLEEP_MINUTES.contains(m))
+                        .unwrap_or(0);
+                }
                 _ => {}
             }
         }
         settings
     }
 
+    /// The minutes a tab is idle before it sleeps.
+    pub fn sleep_after(self) -> u32 {
+        if self.sleep_minutes == 0 {
+            SLEEP_USUAL
+        } else {
+            self.sleep_minutes
+        }
+    }
+
     pub fn to_text(self) -> String {
         let word = |on| if on { "on" } else { "off" };
         format!(
-            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\nbar = {}\nblank_tab = {}\n",
+            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\nbar = {}\nblank_tab = {}\nblock = {}\nsleep = {}\nsleep_after = {}\n",
             self.search.name(),
             word(self.reopen),
             word(self.suggest),
             word(self.gpu),
             word(self.bar),
-            word(self.blank_tab)
+            word(self.blank_tab),
+            word(self.block),
+            word(!self.awake),
+            self.sleep_after()
         )
     }
 }
+
+/// The times a tab can be idle before it sleeps, in minutes.
+pub const SLEEP_MINUTES: [u32; 4] = [5, 15, 30, 60];
+const SLEEP_USUAL: u32 = 30;
 
 const INSET: i32 = 8;
 /// A panel's name sits on the top line of its box.
@@ -80,29 +112,25 @@ pub enum Section {
     General,
     Appearance,
     Privacy,
-    /// Only in a build that can use the graphics card.
+    Sites,
     Performance,
 }
 
 impl Section {
-    pub fn all(has_gpu: bool) -> &'static [Section] {
-        if has_gpu {
-            &[
-                Section::General,
-                Section::Appearance,
-                Section::Privacy,
-                Section::Performance,
-            ]
-        } else {
-            &[Section::General, Section::Appearance, Section::Privacy]
-        }
-    }
+    pub const ALL: [Section; 5] = [
+        Section::General,
+        Section::Appearance,
+        Section::Privacy,
+        Section::Sites,
+        Section::Performance,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
+            Section::Sites => "Sites",
             Section::Performance => "Performance",
         }
     }
@@ -115,21 +143,36 @@ pub enum Control {
     Suggestions,
     OnStart,
     ClearData,
+    Block,
     Gpu,
     NewTabShows,
     BookmarksBar,
+    /// What all sites may do.
+    Permission(Permission),
+    /// A host with choices of its own, by its place in the list.
+    Host(usize),
+    Sleep,
+    SleepAfter,
+    NeverSleep,
 }
 
 impl Control {
+    /// The row's name; a host's row takes its host.
     pub fn name(self) -> &'static str {
         match self {
             Control::SearchEngine => "Search engine",
             Control::Suggestions => "Search suggestions",
             Control::OnStart => "On start",
             Control::ClearData => "History, cookies and cache",
+            Control::Block => "Block trackers and ads",
             Control::Gpu => "Use graphics card",
             Control::NewTabShows => "New tab shows",
             Control::BookmarksBar => "Bookmarks bar",
+            Control::Permission(permission) => permission.name(),
+            Control::Host(_) => "",
+            Control::Sleep => "Put idle tabs to sleep",
+            Control::SleepAfter => "After",
+            Control::NeverSleep => "Never sleep",
         }
     }
 }
@@ -150,75 +193,119 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-/// The panels of a section, in the area beside the sidebar; `button` is the width of the "Clear..." button.
-pub fn panels(area: Rect, section: Section, button: i32) -> Vec<Panel> {
-    let list: &[(&str, &[Control])] = match section {
-        Section::General => &[
-            ("Search", &[Control::SearchEngine, Control::Suggestions]),
-            ("Start", &[Control::OnStart, Control::NewTabShows]),
+/// What the panels depend on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shape {
+    /// The width of a button at a row's end.
+    pub button: i32,
+    /// Hosts with choices of their own.
+    pub hosts: usize,
+    /// The build can use the graphics card.
+    pub gpu: bool,
+}
+
+/// The panels of a section, in the area beside the sidebar. Rows below the area's bottom are left out.
+pub fn panels(area: Rect, section: Section, shape: Shape) -> Vec<Panel> {
+    let list: Vec<(&str, Vec<Control>)> = match section {
+        Section::General => vec![
+            ("Search", vec![Control::SearchEngine, Control::Suggestions]),
+            ("Start", vec![Control::OnStart, Control::NewTabShows]),
         ],
-        Section::Appearance => &[("Window", &[Control::BookmarksBar])],
-        Section::Privacy => &[("Data", &[Control::ClearData])],
-        Section::Performance => &[("Graphics", &[Control::Gpu])],
+        Section::Appearance => vec![("Window", vec![Control::BookmarksBar])],
+        Section::Privacy => vec![
+            ("Data", vec![Control::ClearData]),
+            ("Protection", vec![Control::Block]),
+        ],
+        Section::Sites => {
+            let all = Permission::SHOWN.into_iter().map(Control::Permission).collect();
+            let mut panels = vec![("Permissions", all)];
+            if shape.hosts > 0 {
+                panels.push((
+                    "Allowed or blocked",
+                    (0..shape.hosts).map(Control::Host).collect(),
+                ));
+            }
+            panels
+        }
+        Section::Performance => {
+            let memory = vec![Control::Sleep, Control::SleepAfter, Control::NeverSleep];
+            let mut panels = vec![("Memory", memory)];
+            if shape.gpu {
+                panels.push(("Graphics", vec![Control::Gpu]));
+            }
+            panels
+        }
     };
     let (x, w) = (area.x + INSET, (area.w - 2 * INSET).max(0));
     let mut top = area.y + INSET + 1;
-    list.iter()
-        .map(|&(name, controls)| {
-            let legend = Rect {
-                x: x + INSET,
-                y: top,
-                w: (w - 2 * INSET).max(0),
-                h: LEGEND_H,
-            };
-            let frame = Rect {
-                x,
-                y: top + LEGEND_H / 2,
-                w,
-                h: ROWS_TOP + controls.len() as i32 * ROW_H + ROWS_BOTTOM,
-            };
-            top = frame.y + frame.h + PANEL_GAP;
-            let rows = controls
-                .iter()
-                .enumerate()
-                .map(|(index, &control)| {
-                    let row = Rect {
-                        x: x + INSET + 1,
-                        y: frame.y + ROWS_TOP + index as i32 * ROW_H,
-                        w: (w - 2 * (INSET + 1)).max(0),
-                        h: ROW_H,
-                    };
-                    let (width, height) = match control {
-                        Control::SearchEngine | Control::OnStart | Control::NewTabShows => {
-                            (CHOICE_W, CHOICE_H)
-                        }
-                        Control::Suggestions | Control::Gpu | Control::BookmarksBar => (SWITCH_W, SWITCH_H),
-                        Control::ClearData => (button, CHOICE_H),
-                    };
-                    let at_end = Rect {
-                        x: row.x + row.w - width,
-                        y: row.y + (row.h - height) / 2,
-                        w: width,
-                        h: height,
-                    };
-                    Row { control, row, at_end }
-                })
-                .collect();
-            Panel {
-                name,
-                legend,
-                frame,
-                rows,
-            }
-        })
-        .collect()
+    let mut panels = Vec::new();
+    for (name, mut controls) in list {
+        let room = (area.y + area.h - top - LEGEND_H / 2 - ROWS_TOP - ROWS_BOTTOM) / ROW_H;
+        controls.truncate(room.max(0) as usize);
+        if controls.is_empty() {
+            break;
+        }
+        let legend = Rect {
+            x: x + INSET,
+            y: top,
+            w: (w - 2 * INSET).max(0),
+            h: LEGEND_H,
+        };
+        let frame = Rect {
+            x,
+            y: top + LEGEND_H / 2,
+            w,
+            h: ROWS_TOP + controls.len() as i32 * ROW_H + ROWS_BOTTOM,
+        };
+        top = frame.y + frame.h + PANEL_GAP;
+        let rows = controls
+            .into_iter()
+            .enumerate()
+            .map(|(index, control)| {
+                let row = Rect {
+                    x: x + INSET + 1,
+                    y: frame.y + ROWS_TOP + index as i32 * ROW_H,
+                    w: (w - 2 * (INSET + 1)).max(0),
+                    h: ROW_H,
+                };
+                let (width, height) = match control {
+                    Control::SearchEngine
+                    | Control::OnStart
+                    | Control::NewTabShows
+                    | Control::Permission(_)
+                    | Control::SleepAfter => (CHOICE_W, CHOICE_H),
+                    Control::Suggestions
+                    | Control::Gpu
+                    | Control::BookmarksBar
+                    | Control::Block
+                    | Control::Sleep => (SWITCH_W, SWITCH_H),
+                    Control::ClearData | Control::NeverSleep | Control::Host(_) => (shape.button, CHOICE_H),
+                };
+                let at_end = Rect {
+                    x: row.x + row.w - width,
+                    y: row.y + (row.h - height) / 2,
+                    w: width,
+                    h: height,
+                };
+                Row { control, row, at_end }
+            })
+            .collect();
+        panels.push(Panel {
+            name,
+            legend,
+            frame,
+            rows,
+        });
+    }
+    panels
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Control, Section, Settings, panels};
+    use super::{Control, Section, Settings, Shape, panels};
     use crate::layout::Rect;
     use crate::search::Engine;
+    use crate::sites::Permission;
 
     #[test]
     fn reads_what_it_writes_and_survives_the_rest() {
@@ -229,6 +316,9 @@ mod tests {
             gpu: true,
             bar: true,
             blank_tab: true,
+            block: true,
+            awake: true,
+            sleep_minutes: 5,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
         assert_eq!(Settings::parse(""), Settings::default());
@@ -240,12 +330,21 @@ mod tests {
                 suggest: false,
                 gpu: false,
                 bar: false,
-                blank_tab: false
+                blank_tab: false,
+                block: false,
+                awake: false,
+                sleep_minutes: 0
             }
         );
         assert!(!Settings::parse("gpu = yes").gpu);
         assert_eq!(Settings::parse("search = Other").search, Engine::DuckDuckGo);
     }
+
+    const SHAPE: Shape = Shape {
+        button: 66,
+        hosts: 0,
+        gpu: false,
+    };
 
     #[test]
     fn panels_of_the_design() {
@@ -255,7 +354,7 @@ mod tests {
             w: 320,
             h: 415,
         };
-        let general = panels(area, Section::General, 66);
+        let general = panels(area, Section::General, SHAPE);
         assert_eq!(
             (general[0].legend.y, general[0].frame.y, general[0].frame.h),
             (32, 41, 67)
@@ -266,7 +365,9 @@ mod tests {
             (154, 449)
         );
         assert_eq!(general[1].rows[0].control, Control::OnStart);
-        assert_eq!(panels(area, Section::Privacy, 66)[0].rows[0].at_end.w, 66);
-        assert_eq!(Section::all(false).len(), 3);
+        assert_eq!(panels(area, Section::Privacy, SHAPE)[0].rows[0].at_end.w, 66);
+        let sites = panels(area, Section::Sites, Shape { hosts: 99, ..SHAPE });
+        assert_eq!(sites[1].rows.len(), 11, "those that fit");
+        assert_eq!(panels(area, Section::Performance, SHAPE).len(), 1);
     }
 }

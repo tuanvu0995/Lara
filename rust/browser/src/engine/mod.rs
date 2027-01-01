@@ -321,7 +321,7 @@ impl Engine {
                         events.push(EngineEvent::Painted(id, changed));
                     }
                 }
-                report::ASK..=report::SUGGESTIONS => {
+                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::FILTERED => {
                     events.push(EngineEvent::Report(
                         id,
                         message.kind,
@@ -553,6 +553,39 @@ impl Engine {
 
     pub fn resume_download(&mut self, id: u64) -> Result<(), Error> {
         self.send(Command::Resume, 0, [id as i32, 0, 0, 0], "")
+    }
+
+    /// What hosts may do by themselves: lines `host TAB popups TAB autoplay`.
+    pub fn policy(&mut self, table: &str) -> Result<(), Error> {
+        self.send(Command::Policy, 0, [0; 4], table)
+    }
+
+    /// Gives up a view's page; `wake` loads it again.
+    pub fn sleep(&mut self, view: u64) -> Result<(), Error> {
+        if let Some(state) = self.views.get_mut(&view) {
+            state.frame = None;
+            state.playing = false;
+        }
+        self.held.retain(|&(id, _)| id != view);
+        self.send(Command::Sleep, view, [0; 4], "")
+    }
+
+    pub fn wake(&mut self, view: u64, size: (i32, i32)) -> Result<(), Error> {
+        self.send(Command::Wake, view, [size.0, size.1, 0, 0], "")
+    }
+
+    /// Blocking on or off; `changed`: the rules in `rules` are new.
+    pub fn filter(&mut self, on: bool, changed: bool, rules: &str) -> Result<(), Error> {
+        self.send(Command::Filter, 0, [i32::from(on), i32::from(changed), 0, 0], rules)
+    }
+
+    /// Writes what is at the https address `url` into `path`; `report::FETCHED` says when.
+    pub fn fetch(&mut self, serial: i32, url: &str, path: &str) -> Result<(), Error> {
+        self.send(Command::Fetch, 0, [serial, 0, 0, 0], &format!("{url}\n{path}"))
+    }
+
+    pub fn clear_site(&mut self, host: &str) -> Result<(), Error> {
+        self.send(Command::ClearSite, 0, [0; 4], host)
     }
 
     /// Forgets cookies, site data and caches.

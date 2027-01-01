@@ -61,6 +61,8 @@ pub struct Chrome<'a> {
     pub downloads_open: bool,
     /// How far the running downloads are, in percent.
     pub downloading: Option<i32>,
+    /// The width of the marks before the star.
+    pub marks: i32,
     /// The star at the end of the address field; empty where there is none.
     pub star: Rect,
     pub starred: bool,
@@ -360,7 +362,7 @@ impl Chrome<'_> {
             painter.ring(field, theme::RADIUS, theme::FOCUS_RING, border);
         }
         let mut inner = address_text_area(field);
-        inner.w -= self.star.w;
+        inner.w -= self.star.w + self.marks;
         let mut x = inner.x;
         let right = inner.x + inner.w;
         painter.clip(inner);

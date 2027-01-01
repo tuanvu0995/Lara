@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 3
+#define LARA_PROTOCOL 4
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -51,6 +51,12 @@ enum {
     LARA_SAVE_PAGE,   /* number; text: the file to write the page to */
     LARA_PAUSE,       /* download id */
     LARA_RESUME,      /* download id */
+    LARA_POLICY,      /* text: lines "host TAB popups TAB autoplay", each 0 or 1; host "*": all others */
+    LARA_SLEEP,       /* the view's page is given up; its history is kept */
+    LARA_WAKE,        /* width, height: load the page of a sleeping view again */
+    LARA_FILTER,      /* 1: block trackers, 1: the rules are new; text: the file of rules */
+    LARA_FETCH,       /* serial; text: https address, newline, the file to write */
+    LARA_CLEAR_SITE,  /* text: a host whose cookies and data are removed */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -88,6 +94,9 @@ enum {
     LARA_SUGGESTIONS, /* serial; text: the answer to LARA_SUGGEST as the engine sent it (JSON) */
     LARA_AUDIO,       /* 1: the page plays sound, 1: it is muted */
     LARA_SAVED,       /* the number of LARA_SAVE_PAGE, 1: written, 0: not */
+    LARA_NOTIFICATION, /* a page posts a notification; text: title, newline, body */
+    LARA_FETCHED,     /* the serial of LARA_FETCH, 1: written */
+    LARA_FILTERED,    /* 1: the block rules are in use, 0: they could not be compiled */
 };
 
 /* LARA_ASK: value[2] and the text */
@@ -100,6 +109,7 @@ enum {
     LARA_ASK_SELECT,  /* a drop-down list; value[2]: its rows; text: "x y width height\n" (the field, in the page), then
                        * one line per row: '*' chosen, '-' disabled, '#' group name or ' ', then the label */
     LARA_ASK_FILE,    /* a file for the page; text: the endings the page takes, comma separated, or "" */
+    LARA_ASK_NOTIFY,  /* may the page post notifications? no text */
 };
 
 #define LARA_ICON_SIDE 12

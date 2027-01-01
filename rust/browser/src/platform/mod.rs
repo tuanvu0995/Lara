@@ -85,6 +85,8 @@ pub trait Window {
     fn utc_offset(&mut self, _utc: u64) -> i64 {
         0
     }
+    /// Posts a notification of the system, under the app's name.
+    fn notify(&mut self, _title: &str, _body: &str) {}
     /// The next link that another app handed over, if one waits: at start and on `Event::Link`. What is not a web
     /// link is dropped.
     fn take_link(&mut self) -> Option<String> {

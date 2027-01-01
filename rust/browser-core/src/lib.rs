@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod ask;
+pub mod blocklist;
 pub mod bookmarks;
 pub mod downloads;
 pub mod event;
@@ -16,6 +17,7 @@ pub mod menu;
 pub mod progress;
 pub mod search;
 pub mod settings;
+pub mod sites;
 pub mod suggest;
 pub mod tabs;
 pub mod text;

@@ -9,6 +9,7 @@ struct view {
     gboolean finding;       /* the find controller's signals are connected */
     gboolean on_gpu;        /* made while pages draw on the GPU, and not yet loaded again without it */
     gboolean private;
+    WebKitWebViewSessionState *asleep; /* the history of a view whose page was given up; web is then NULL */
 };
 
 static WPEDisplay *display;
@@ -17,6 +18,7 @@ static WebKitNetworkSession *session;
 static WebKitNetworkSession *private_session;
 static int private_views;
 static WebKitSettings *settings;
+static WebKitSettings *popup_settings; /* the same, and pages may open windows by themselves */
 static WebKitUserContentManager *content;
 static GHashTable *views; /* id -> struct view */
 static uint32_t last_opened = LARA_OPENED_BASE;
@@ -107,7 +109,11 @@ static void on_page_icons(WebKitWebView *web, GParamSpec *spec, struct view *vie
 
 static void on_load_changed(WebKitWebView *web, WebKitLoadEvent event, struct view *view)
 {
-    (void)web;
+    if (event == WEBKIT_LOAD_COMMITTED) {
+        /* whether the page now shown may open windows by itself */
+        WebKitSettings *wanted = lara_sites_popups(webkit_web_view_get_uri(web)) ? popup_settings : settings;
+        if (webkit_web_view_get_settings(web) != wanted) webkit_web_view_set_settings(web, wanted);
+    }
     if (event == WEBKIT_LOAD_STARTED) lara_send(LARA_LOADING, view->id, 1, 0, 0, 0, NULL, -1);
     else if (event == WEBKIT_LOAD_COMMITTED) lara_send(LARA_LOADING, view->id, 2, 0, 0, 0, NULL, -1);
     else if (event == WEBKIT_LOAD_FINISHED) lara_send(LARA_LOADING, view->id, 0, 0, 0, 0, NULL, -1);
@@ -209,22 +215,22 @@ static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *menu, Web
     return TRUE;
 }
 
-/* Permissions (camera, location, notifications) cannot be asked yet: refused, so that no page waits. */
-static gboolean on_permission(WebKitWebView *web, WebKitPermissionRequest *request, struct view *view)
-{
-    (void)web;
-    (void)view;
-    webkit_permission_request_deny(request);
-    return TRUE;
-}
-
 static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean private);
+static void view_make_web(struct view *view, WebKitWebView *related);
 
 /* A response that a page cannot show (a zip, a program, a file sent as "attachment") becomes a download. */
 static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
                           struct view *view)
 {
-    (void)web, (void)view;
+    (void)view;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+        /* by the address the page goes to: what it may do by itself there */
+        WebKitNavigationAction *action =
+            webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
+        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+        lara_sites_navigate(decision, uri);
+        return TRUE;
+    }
     if (type != WEBKIT_POLICY_DECISION_TYPE_RESPONSE) return FALSE;
     WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
     if (!webkit_response_policy_decision_is_main_frame_main_resource(response)) return FALSE;
@@ -274,11 +280,18 @@ static void on_audio(WebKitWebView *web, GParamSpec *spec, struct view *view)
               NULL, -1);
 }
 
+static void view_let_go(struct view *view)
+{
+    if (!view->web) return;
+    g_signal_handlers_disconnect_by_data(view->web, view);
+    g_clear_object(&view->web);
+}
+
 static void view_free(gpointer data)
 {
     struct view *view = data;
-    g_signal_handlers_disconnect_by_data(view->web, view);
-    g_object_unref(view->web);
+    view_let_go(view);
+    g_clear_pointer(&view->asleep, webkit_web_view_session_state_unref);
     if (view->private && !--private_views) g_clear_object(&private_session);
     g_free(view);
 }
@@ -294,18 +307,13 @@ static WebKitNetworkSession *private_network(void)
     return private_session;
 }
 
-/* related: the view whose page opened this one, which then shares its session. */
-static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean private)
+/* A web view for `view`; related: the view whose page opened it, which then shares its session. */
+static void view_make_web(struct view *view, WebKitWebView *related)
 {
-    struct view *view = g_new0(struct view, 1);
-    view->on_gpu = lara_uses_gpu();
-    view->id = id;
-    view->private = private;
-    if (private) private_views++;
     view->web = related ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings,
                                        "user-content-manager", content, NULL)
                         : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session",
-                                       private ? private_network() : session,
+                                       view->private ? private_network() : session,
                                        "settings", settings, "user-content-manager", content, NULL);
     g_signal_connect(view->web, "notify::title", G_CALLBACK(on_title), view);
     g_signal_connect(view->web, "notify::is-playing-audio", G_CALLBACK(on_audio), view);
@@ -318,13 +326,23 @@ static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean priva
     g_signal_connect(view->web, "web-process-terminated", G_CALLBACK(on_crashed), view);
     g_signal_connect(view->web, "mouse-target-changed", G_CALLBACK(on_hover), view);
     g_signal_connect(view->web, "context-menu", G_CALLBACK(on_context_menu), view);
-    g_signal_connect(view->web, "permission-request", G_CALLBACK(on_permission), view);
     g_signal_connect(view->web, "create", G_CALLBACK(on_create), view);
     g_signal_connect(view->web, "decide-policy", G_CALLBACK(on_policy), view);
     g_signal_connect(view->web, "enter-fullscreen", G_CALLBACK(on_enter_fullscreen), view);
     g_signal_connect(view->web, "leave-fullscreen", G_CALLBACK(on_leave_fullscreen), view);
     g_signal_connect(view->web, "close", G_CALLBACK(on_close), view);
-    lara_ask_attach(view->web, id);
+    lara_ask_attach(view->web, view->id);
+    lara_sites_attach(view->web, view->id);
+}
+
+static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean private)
+{
+    struct view *view = g_new0(struct view, 1);
+    view->on_gpu = lara_uses_gpu();
+    view->id = id;
+    view->private = private;
+    if (private) private_views++;
+    view_make_web(view, related);
     g_hash_table_insert(views, GUINT_TO_POINTER(id), view);
     return view;
 }
@@ -466,6 +484,22 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         lara_downloads_handle(h, session, webkit_settings_get_user_agent(settings));
         return;
     }
+    if (h->type == LARA_POLICY) {
+        lara_sites_policy(text);
+        return;
+    }
+    if (h->type == LARA_FILTER) {
+        lara_sites_filter(v[0] != 0, v[1] != 0, text);
+        return;
+    }
+    if (h->type == LARA_FETCH) {
+        lara_sites_fetch(v[0], text);
+        return;
+    }
+    if (h->type == LARA_CLEAR_SITE) {
+        lara_sites_clear(text);
+        return;
+    }
     if (h->type == LARA_SUGGEST) {
         lara_ask_suggest(v[0], text);
         return;
@@ -476,10 +510,29 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
     struct view *view = view_of(h->view);
     if (!view) return;
+    if (h->type == LARA_WAKE && view->asleep) {
+        view_make_web(view, NULL);
+        webkit_web_view_restore_session_state(view->web, view->asleep);
+        g_clear_pointer(&view->asleep, webkit_web_view_session_state_unref);
+        lara_view_resize(webkit_web_view_get_wpe_view(view->web), view->id, v[0], v[1]);
+        WebKitBackForwardListItem *item =
+            webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(view->web));
+        if (item) webkit_web_view_go_to_back_forward_list_item(view->web, item);
+        return;
+    }
+    if (h->type == LARA_DESTROY) {
+        g_hash_table_remove(views, GUINT_TO_POINTER(h->view));
+        return;
+    }
+    if (h->type == LARA_SLEEP && view->web) {
+        view->asleep = webkit_web_view_get_session_state(view->web);
+        view_let_go(view);
+        return;
+    }
     WebKitWebView *web = view->web;
+    if (!web) return;
     WPEView *wpe = webkit_web_view_get_wpe_view(web);
     switch (h->type) {
-    case LARA_DESTROY:   g_hash_table_remove(views, GUINT_TO_POINTER(h->view)); break;
     case LARA_ADOPT:
     case LARA_RESIZE:    lara_view_resize(wpe, view->id, v[0], v[1]); break;
     case LARA_SHOW:
@@ -560,7 +613,11 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
     settings = webkit_settings_new();
     set_user_agent(settings);
+    popup_settings = webkit_settings_new();
+    set_user_agent(popup_settings);
+    webkit_settings_set_javascript_can_open_windows_automatically(popup_settings, TRUE);
     content = webkit_user_content_manager_new();
     lara_ask_init(session, content);
+    lara_sites_init(session, content, cache_dir);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);
 }
