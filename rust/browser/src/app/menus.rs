@@ -20,7 +20,7 @@ impl<W: Window> App<W> {
     }
 
     /// A right-click menu, as wide as the design draws them.
-    fn open_context_menu(&mut self, rows: Vec<Row>, x: i32, y: i32) {
+    pub(super) fn open_context_menu(&mut self, rows: Vec<Row>, x: i32, y: i32) {
         if rows.is_empty() {
             return;
         }
@@ -64,7 +64,7 @@ impl<W: Window> App<W> {
             (Some(link), _) => menu::link(&link),
             (None, Some(picture)) => menu::picture(&picture),
             _ if clicked.field => menu::field(clicked.selection),
-            _ if clicked.selection => menu::selection(),
+            _ if clicked.selection => menu::selection(self.settings.search, &clicked.selected),
             _ => menu::page(can_go_back, can_go_forward),
         };
         let (x, y) = self.pointer;
@@ -78,13 +78,6 @@ impl<W: Window> App<W> {
         let selected = self.editing.as_ref().is_some_and(|line| line.all_selected());
         self.open_context_menu(menu::address_field(selected), x, y);
         Ok(())
-    }
-
-    pub(super) fn tab_menu(&mut self, index: usize, x: i32, y: i32) {
-        let Some(view) = self.tabs.iter().nth(index).map(|tab| tab.view) else {
-            return;
-        };
-        self.open_context_menu(menu::tab(view, self.tabs.len() > 1), x, y);
     }
 
     /// A press while a menu is open: on a row it chooses, anywhere else it only closes the menu.
@@ -178,7 +171,7 @@ impl<W: Window> App<W> {
                 }
             }
             Command::NewTab => self.new_tab()?,
-            Command::Downloads => self.toggle_downloads(),
+            Command::Downloads => self.open_own(Own::Downloads)?,
             Command::Settings => self.open_own(Own::Settings)?,
             Command::History => self.open_own(Own::History)?,
             Command::Bookmarks => self.open_own(Own::Bookmarks)?,
@@ -207,11 +200,35 @@ impl<W: Window> App<W> {
                     self.close_tab(index)?;
                 }
             }
+            Command::CloseTabsRight(view) => self.close_tabs_right(view)?,
+            Command::DuplicateTab(view) => self.duplicate_tab(view)?,
+            Command::PinTab(view) => self.pin_tab(view),
+            Command::MuteTab(view) => self.mute_tab(view)?,
+            Command::ReopenTab => self.reopen_tab()?,
+            Command::NewWindow => self.ask_window(false, None),
+            Command::NewPrivateWindow => self.ask_window(true, None),
+            Command::OpenInPrivateWindow(url) => self.ask_window(true, Some(url)),
+            Command::SavePage => self.save_page()?,
+            Command::SearchText(words) => {
+                let url = self.settings.search.search(&words);
+                self.new_tab()?;
+                self.load(&url)?;
+            }
+            Command::Open(url) => self.load(&url)?,
+            Command::NewTabBlank(blank) => {
+                self.settings.blank_tab = blank;
+                self.save_settings();
+            }
+            Command::RemoveBookmark(url) => {
+                self.more.marks.remove(&url);
+                self.save_marks();
+            }
             Command::CloseOtherTabs(view) => {
                 let others: Vec<u64> = self
                     .tabs
                     .iter()
-                    .map(|tab: &Tab| tab.view)
+                    .filter(|tab: &&Tab| !tab.pinned)
+                    .map(|tab| tab.view)
                     .filter(|&other| other != view)
                     .collect();
                 if let Some(index) = self.tab_index(view) {

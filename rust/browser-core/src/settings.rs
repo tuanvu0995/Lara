@@ -12,6 +12,10 @@ pub struct Settings {
     pub suggest: bool,
     /// Draw pages with the graphics card, from the next start on.
     pub gpu: bool,
+    /// Show the bookmarks bar under the toolbar.
+    pub bar: bool,
+    /// A new tab is blank, not the page of the sites visited most.
+    pub blank_tab: bool,
 }
 
 impl Settings {
@@ -34,6 +38,8 @@ impl Settings {
                 ("reopen", value) => settings.reopen = value == "on",
                 ("suggest", value) => settings.suggest = value == "on",
                 ("gpu", value) => settings.gpu = value == "on",
+                ("bar", value) => settings.bar = value == "on",
+                ("blank_tab", value) => settings.blank_tab = value == "on",
                 _ => {}
             }
         }
@@ -43,11 +49,13 @@ impl Settings {
     pub fn to_text(self) -> String {
         let word = |on| if on { "on" } else { "off" };
         format!(
-            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\n",
+            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\nbar = {}\nblank_tab = {}\n",
             self.search.name(),
             word(self.reopen),
             word(self.suggest),
-            word(self.gpu)
+            word(self.gpu),
+            word(self.bar),
+            word(self.blank_tab)
         )
     }
 }
@@ -70,6 +78,7 @@ const PANEL_GAP: i32 = 9;
 pub enum Section {
     #[default]
     General,
+    Appearance,
     Privacy,
     /// Only in a build that can use the graphics card.
     Performance,
@@ -78,15 +87,21 @@ pub enum Section {
 impl Section {
     pub fn all(has_gpu: bool) -> &'static [Section] {
         if has_gpu {
-            &[Section::General, Section::Privacy, Section::Performance]
+            &[
+                Section::General,
+                Section::Appearance,
+                Section::Privacy,
+                Section::Performance,
+            ]
         } else {
-            &[Section::General, Section::Privacy]
+            &[Section::General, Section::Appearance, Section::Privacy]
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Section::General => "General",
+            Section::Appearance => "Appearance",
             Section::Privacy => "Privacy",
             Section::Performance => "Performance",
         }
@@ -101,6 +116,8 @@ pub enum Control {
     OnStart,
     ClearData,
     Gpu,
+    NewTabShows,
+    BookmarksBar,
 }
 
 impl Control {
@@ -111,6 +128,8 @@ impl Control {
             Control::OnStart => "On start",
             Control::ClearData => "History, cookies and cache",
             Control::Gpu => "Use graphics card",
+            Control::NewTabShows => "New tab shows",
+            Control::BookmarksBar => "Bookmarks bar",
         }
     }
 }
@@ -136,8 +155,9 @@ pub fn panels(area: Rect, section: Section, button: i32) -> Vec<Panel> {
     let list: &[(&str, &[Control])] = match section {
         Section::General => &[
             ("Search", &[Control::SearchEngine, Control::Suggestions]),
-            ("Start", &[Control::OnStart]),
+            ("Start", &[Control::OnStart, Control::NewTabShows]),
         ],
+        Section::Appearance => &[("Window", &[Control::BookmarksBar])],
         Section::Privacy => &[("Data", &[Control::ClearData])],
         Section::Performance => &[("Graphics", &[Control::Gpu])],
     };
@@ -169,8 +189,10 @@ pub fn panels(area: Rect, section: Section, button: i32) -> Vec<Panel> {
                         h: ROW_H,
                     };
                     let (width, height) = match control {
-                        Control::SearchEngine | Control::OnStart => (CHOICE_W, CHOICE_H),
-                        Control::Suggestions | Control::Gpu => (SWITCH_W, SWITCH_H),
+                        Control::SearchEngine | Control::OnStart | Control::NewTabShows => {
+                            (CHOICE_W, CHOICE_H)
+                        }
+                        Control::Suggestions | Control::Gpu | Control::BookmarksBar => (SWITCH_W, SWITCH_H),
                         Control::ClearData => (button, CHOICE_H),
                     };
                     let at_end = Rect {
@@ -205,6 +227,8 @@ mod tests {
             reopen: true,
             suggest: true,
             gpu: true,
+            bar: true,
+            blank_tab: true,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
         assert_eq!(Settings::parse(""), Settings::default());
@@ -214,7 +238,9 @@ mod tests {
                 search: Engine::Google,
                 reopen: false,
                 suggest: false,
-                gpu: false
+                gpu: false,
+                bar: false,
+                blank_tab: false
             }
         );
         assert!(!Settings::parse("gpu = yes").gpu);
@@ -241,6 +267,6 @@ mod tests {
         );
         assert_eq!(general[1].rows[0].control, Control::OnStart);
         assert_eq!(panels(area, Section::Privacy, 66)[0].rows[0].at_end.w, 66);
-        assert_eq!(Section::all(false).len(), 2);
+        assert_eq!(Section::all(false).len(), 3);
     }
 }

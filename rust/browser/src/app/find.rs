@@ -55,7 +55,7 @@ impl<W: Window> App<W> {
     }
 
     /// A bar came or went: the page moves and gets another height.
-    fn bars_changed(&mut self) -> Result<(), Error> {
+    pub(super) fn bars_changed(&mut self) -> Result<(), Error> {
         self.relayout();
         match self.view() {
             Some(view) => self.engine.resize(view, self.page_size()),

@@ -69,6 +69,14 @@ pub trait Window {
     fn pick_file(&mut self, _endings: &str) -> bool {
         false
     }
+    /// Opens the chooser to save a file, `name` suggested; `Event::FilePicked` says that it closed.
+    fn pick_save(&mut self, _name: &str) -> bool {
+        false
+    }
+    /// Ends a save: the file that `take_file` gave takes its name, or is dropped.
+    fn end_save(&mut self, _file: std::fs::File, _keep: bool) -> bool {
+        false
+    }
     /// The file that was chosen and its name, if one was.
     fn take_file(&mut self) -> Option<(std::fs::File, String)> {
         None

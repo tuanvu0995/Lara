@@ -4,18 +4,24 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use browser_core::address;
-use browser_core::search::Engine;
-use browser_core::settings::Settings;
+use std::collections::HashMap;
 
-use super::{App, Tab};
+use browser_core::address;
+use browser_core::bookmarks::Bookmarks;
+use browser_core::history::History;
+use browser_core::search::Engine as Search;
+use browser_core::settings::Settings;
+use browser_core::wire;
+
+use super::{App, ICONS_MAX, Shared};
+use crate::engine::Engine;
 use crate::platform::Window;
 
 /// Whether this build may use the graphics card: only then is there a switch for it.
 pub const HAS_GPU: bool = cfg!(feature = "gpu");
 
 /// The most tabs that are reopened.
-const REOPEN_MAX: usize = 50;
+pub const REOPEN_MAX: usize = 50;
 
 /// The browser's folder under `$XDG_CONFIG_HOME` or `~/.config`, and what is kept in it. Without a home
 /// folder the settings last as long as the run.
@@ -89,16 +95,49 @@ impl Store {
 
     /// The addresses of the last run, checked like typed ones.
     pub fn tabs(&self) -> Vec<String> {
-        self.read("tabs")
+        self.addresses("tabs")
+    }
+
+    pub fn pinned(&self) -> Vec<String> {
+        self.addresses("pinned")
+    }
+
+    fn addresses(&self, name: &str) -> Vec<String> {
+        self.read(name)
             .lines()
             .filter_map(address::to_url)
             .take(REOPEN_MAX)
             .collect()
     }
+
+    /// What is kept between runs, around `engine`.
+    pub fn load(&self, engine: Engine) -> Shared {
+        let mut icons = HashMap::new();
+        for line in self.read("icons").lines() {
+            let Some((host, hex)) = line.split_once('\t') else {
+                continue;
+            };
+            let pixels: Vec<u32> = (0..hex.len() / 8)
+                .filter_map(|i| hex.get(i * 8..i * 8 + 8))
+                .filter_map(|word| u32::from_str_radix(word, 16).ok())
+                .collect();
+            if pixels.len() == wire::ICON_SIDE * wire::ICON_SIDE && icons.len() < ICONS_MAX {
+                icons.insert(host.to_owned(), pixels);
+            }
+        }
+        Shared {
+            engine,
+            settings: self.settings(),
+            history: History::parse(&self.read("history")),
+            marks: Bookmarks::parse(&self.read("bookmarks")),
+            icons,
+            ..Shared::default()
+        }
+    }
 }
 
 impl<W: Window> App<W> {
-    pub(super) fn set_search(&mut self, engine: Engine) {
+    pub(super) fn set_search(&mut self, engine: Search) {
         self.settings.search = engine;
         self.save_settings();
     }
@@ -107,7 +146,6 @@ impl<W: Window> App<W> {
         self.settings.reopen = reopen;
         if !reopen {
             self.store.remove("tabs");
-            self.saved_tabs.clear();
         }
         self.save_settings();
     }
@@ -115,26 +153,6 @@ impl<W: Window> App<W> {
     pub(super) fn save_settings(&mut self) {
         self.store.write("settings", &self.settings.to_text());
         self.dirty = true;
-    }
-
-    /// Keeps the list of open pages up to date while the tabs are to be reopened.
-    pub(super) fn save_tabs(&mut self) {
-        if !self.settings.reopen || self.tabs.is_empty() {
-            return;
-        }
-        let text: String = self
-            .tabs
-            .iter()
-            .filter(|tab: &&Tab| tab.used && tab.page.is_none())
-            .filter_map(|tab| self.engine.view(tab.view))
-            .filter_map(|view| address::to_url(&view.url))
-            .filter(|url| !url.starts_with("about:") && !url.starts_with("data:"))
-            .map(|url| url + "\n")
-            .take(REOPEN_MAX)
-            .collect();
-        if text != self.saved_tabs {
-            self.store.write("tabs", &text);
-            self.saved_tabs = text;
-        }
+        self.shared_changed = true;
     }
 }

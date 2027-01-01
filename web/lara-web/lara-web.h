@@ -32,3 +32,7 @@ void lara_ask_answer(WebKitWebView *web, const struct lara_header *header, const
 void lara_ask_pointer_over(uint32_t id);
 void lara_ask_suggest(int serial, const char *url);
 void lara_ask_clear(void);
+
+/* downloads.c: follows the downloads of a session; pause, resume, cancel, retry and the folder's answer. */
+void lara_downloads_follow(WebKitNetworkSession *session);
+void lara_downloads_handle(const struct lara_header *header, WebKitNetworkSession *fallback, const char *agent);

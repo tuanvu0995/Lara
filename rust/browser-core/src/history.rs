@@ -23,7 +23,9 @@ pub struct History {
 
 /// Only web pages and files are remembered: not `about:` or `data:` pages.
 pub fn is_remembered(url: &str) -> bool {
+    // A copy of a file the user opened is gone after this run.
     url.len() <= URL_MAX
+        && crate::address::opened_name(url).is_none()
         && ["http://", "https://", "file://"]
             .iter()
             .any(|scheme| url.starts_with(scheme))
@@ -127,6 +129,27 @@ impl History {
     }
 }
 
+impl History {
+    /// The sites visited most: for each of `most` hosts, the address of it that was visited most.
+    pub fn most_visited(&self, most: usize) -> Vec<&Visit> {
+        let mut sites: Vec<(&str, u64, &Visit)> = Vec::new();
+        for visit in self.newest().filter(|v| v.url.starts_with("http")) {
+            let host = crate::address::host_name(&visit.url);
+            match sites.iter_mut().find(|(known, ..)| *known == host) {
+                Some((_, count, best)) => {
+                    *count += u64::from(visit.count);
+                    if visit.count > best.count {
+                        *best = visit;
+                    }
+                }
+                None => sites.push((host, u64::from(visit.count), visit)),
+            }
+        }
+        sites.sort_by_key(|&(_, count, _)| std::cmp::Reverse(count));
+        sites.into_iter().take(most).map(|(.., visit)| visit).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{History, LIMIT};
@@ -138,6 +161,11 @@ mod tests {
         history.visit("https://b.example/", "B\twith\ntab", 20);
         history.visit("https://a.example/", "", 30);
         history.visit("about:blank", "x", 40);
+        history.visit("file:///h/lara/uploads/1/a%20b.html", "x", 41);
+        assert_eq!(
+            crate::address::opened_name("file:///h/lara/uploads/1/a%20b.html").as_deref(),
+            Some("a b.html")
+        );
         assert!(history.retitle("https://a.example/", "A page"));
         let read = History::parse(&history.to_text());
         let visits: Vec<_> = read

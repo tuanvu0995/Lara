@@ -69,6 +69,27 @@ fn is_domain(host: &str) -> bool {
             .is_some_and(|last| !last.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// The name of a file the user opened, when `url` shows the browser's own copy of it (`/lara/uploads/`).
+pub fn opened_name(url: &str) -> Option<String> {
+    let path = url.strip_prefix("file://")?;
+    if !path.contains("/lara/uploads/") {
+        return None;
+    }
+    let name = path.rsplit('/').next()?.as_bytes();
+    let mut plain = Vec::with_capacity(name.len());
+    let mut at = 0;
+    while at < name.len() {
+        let coded = (name[at] == b'%')
+            .then(|| name.get(at + 1..at + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        plain.push(coded.unwrap_or(name[at]));
+        at += if coded.is_some() { 3 } else { 1 };
+    }
+    Some(String::from_utf8_lossy(&plain).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LINK_MAX, handed_link, to_url};

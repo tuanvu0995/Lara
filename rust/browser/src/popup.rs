@@ -151,6 +151,7 @@ pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &
                 Action::Stop => "close",
                 Action::Retry => "rotr",
                 Action::Show => "files",
+                Action::Resume => "play",
             };
             painter.icon(icon, entry.button, t.text);
         }

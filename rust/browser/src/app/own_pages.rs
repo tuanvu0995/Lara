@@ -2,6 +2,7 @@
 //! and clears data.
 
 use browser_core::address;
+use browser_core::bookmarks::OTHER;
 use browser_core::event::{Button, Event, Key};
 use browser_core::layout::Rect;
 use browser_core::library::{self, Line};
@@ -24,6 +25,7 @@ use crate::theme;
 pub enum Own {
     History,
     Bookmarks,
+    Downloads,
     Settings,
 }
 
@@ -32,6 +34,7 @@ impl Own {
         match self {
             Own::History => "History",
             Own::Bookmarks => "Bookmarks",
+            Own::Downloads => "Downloads",
             Own::Settings => "Settings",
         }
     }
@@ -41,6 +44,7 @@ impl Own {
         match self {
             Own::History => Some("clock"),
             Own::Bookmarks => None,
+            Own::Downloads => Some("download"),
             Own::Settings => Some("gear"),
         }
     }
@@ -57,6 +61,9 @@ pub(super) struct OwnState {
     shown: Vec<Entry>,
 }
 
+/// The pages of the sidebar of History, Bookmarks and Downloads.
+const LIBRARY: [Own; 3] = [Own::History, Own::Bookmarks, Own::Downloads];
+
 /// A line of History or Bookmarks.
 enum Entry {
     Heading(String),
@@ -69,6 +76,16 @@ enum Entry {
         name: String,
         count: usize,
     },
+}
+
+impl OwnState {
+    pub fn search_text(&self) -> String {
+        self.search.text()
+    }
+
+    pub fn scroll(&self) -> i32 {
+        self.scroll
+    }
 }
 
 impl<W: Window> App<W> {
@@ -108,6 +125,13 @@ impl<W: Window> App<W> {
             Some(view) => self.engine.resize(view, self.page_size()),
             None => Ok(()),
         }
+    }
+
+    /// Shows a folder of the Bookmarks page, or its top.
+    pub(super) fn open_folder(&mut self, folder: Option<String>) {
+        self.more.own.folder = folder;
+        self.more.own.scroll = 0;
+        self.dirty = true;
     }
 
     /// Makes the lines of the front page again, before it is drawn.
@@ -159,15 +183,19 @@ impl<W: Window> App<W> {
                     entries.push(Entry::Heading(folder.clone()));
                     entries.extend(marks.in_folder(folder).map(page));
                 } else {
-                    entries.push(Entry::Heading("Bookmarks".to_owned()));
+                    entries.push(Entry::Heading("Bookmarks bar".to_owned()));
                     entries.extend(marks.in_folder("").map(page));
                     entries.extend(marks.folders.iter().map(|name| Entry::Folder {
                         name: name.clone(),
                         count: marks.in_folder(name).count(),
                     }));
+                    if marks.in_folder(OTHER).next().is_some() {
+                        entries.push(Entry::Heading(OTHER.to_owned()));
+                        entries.extend(marks.in_folder(OTHER).map(page));
+                    }
                 }
             }
-            Own::Settings => {}
+            Own::Downloads | Own::Settings => {}
         }
         entries
     }
@@ -175,7 +203,8 @@ impl<W: Window> App<W> {
     fn head(&self, page: Own) -> (Rect, Vec<Rect>) {
         let buttons: &[&str] = match page {
             Own::History => &["Clear data..."],
-            Own::Bookmarks => &["New folder"],
+            Own::Bookmarks => &["New folder", "Import..."],
+            Own::Downloads => &["Clear list"],
             Own::Settings => &[],
         };
         library::head(self.layout.page, buttons, gfx::advance(SMALL))
@@ -196,6 +225,7 @@ impl<W: Window> App<W> {
                     .map(|(area, &section)| {
                         let icon = match section {
                             Section::General => "gear",
+                            Section::Appearance => "sun",
                             Section::Privacy => "shield",
                             Section::Performance => "chart",
                         };
@@ -203,9 +233,9 @@ impl<W: Window> App<W> {
                     })
                     .collect()
             }
-            Some(page) => library::sidebar(self.layout.page, library::SIDEBAR_W, 2)
+            Some(page) => library::sidebar(self.layout.page, library::SIDEBAR_W, LIBRARY.len())
                 .into_iter()
-                .zip([Own::History, Own::Bookmarks])
+                .zip(LIBRARY)
                 .map(|(area, own)| (area, own.title(), own.icon(), own == page))
                 .collect(),
             None => Vec::new(),
@@ -223,7 +253,7 @@ impl<W: Window> App<W> {
             .is_some_and(|page| page != Own::Settings && self.head(page).0.contains(x, y))
     }
 
-    fn ask_clear(&mut self) -> Result<(), Error> {
+    pub(super) fn ask_clear(&mut self) -> Result<(), Error> {
         self.open_box(Form::new(
             Purpose::Clear,
             "Clear browsing data?",
@@ -321,6 +351,13 @@ impl<W: Window> App<W> {
                 self.settings.suggest = !self.settings.suggest;
                 self.save_settings();
             }
+            Control::NewTabShows => {
+                self.open_menu(menu::new_tab_shows(), below.0, below.1);
+                if let Some(menu) = &mut self.menu {
+                    menu.highlight = Some(usize::from(self.settings.blank_tab));
+                }
+            }
+            Control::BookmarksBar => self.set_bar(!self.settings.bar)?,
             Control::Gpu => {
                 self.settings.gpu = !self.settings.gpu;
                 self.save_settings();
@@ -336,7 +373,7 @@ impl<W: Window> App<W> {
             if page == Own::Settings {
                 self.more.own.section = Section::all(HAS_GPU)[index];
             } else {
-                let to = [Own::History, Own::Bookmarks][index];
+                let to = LIBRARY[index];
                 if let Some(tab) = self.tabs.active_mut() {
                     tab.page = Some(to);
                 }
@@ -349,12 +386,16 @@ impl<W: Window> App<W> {
         if page == Own::Settings {
             return self.settings_press(x, y);
         }
-        if self
-            .head(page)
-            .1
-            .first()
-            .is_some_and(|button| button.contains(x, y))
-        {
+        if page == Own::Downloads {
+            self.downloads_page_press(x, y);
+            return Ok(());
+        }
+        let head = self.head(page).1;
+        if head.get(1).is_some_and(|button| button.contains(x, y)) {
+            self.import_bookmarks();
+            return Ok(());
+        }
+        if head.first().is_some_and(|button| button.contains(x, y)) {
             if page == Own::History {
                 return self.ask_clear();
             }
@@ -425,7 +466,10 @@ impl<W: Window> App<W> {
             Event::Wheel { x, y, dy, .. } if area.contains(x, y) => {
                 let entries = self.entries(page);
                 let headings: Vec<bool> = entries.iter().map(|e| matches!(e, Entry::Heading(_))).collect();
-                let max = library::scroll_max(area, &headings);
+                let max = match page {
+                    Own::Downloads => self.downloads_scroll_max(),
+                    _ => library::scroll_max(area, &headings),
+                };
                 self.more.own.scroll = (self.more.own.scroll + dy * 2 * library::ROW_H).clamp(0, max);
                 self.dirty = true;
                 Ok(true)
@@ -481,6 +525,35 @@ impl<W: Window> App<W> {
         }
     }
 
+    /// A site's picture at twice its size, or the globe.
+    pub(super) fn draw_big_site(&self, painter: &mut Painter<'_>, area: Rect, url: &str) {
+        let Some(pixels) = self.more.icons.get(address::host_name(url)) else {
+            return painter.icon_at(
+                12,
+                "globe",
+                area.x + area.w / 2 - 6,
+                area.y + area.h / 2 - 6,
+                self.theme.dim,
+            );
+        };
+        let side = browser_core::wire::ICON_SIDE as i32;
+        let (x, y) = (area.x + area.w / 2 - side, area.y + area.h / 2 - side);
+        for (i, &p) in pixels.iter().enumerate() {
+            if p >> 24 > 0x7F {
+                let (dx, dy) = (i as i32 % side, i as i32 / side);
+                painter.fill(
+                    Rect {
+                        x: x + 2 * dx,
+                        y: y + 2 * dy,
+                        w: 2,
+                        h: 2,
+                    },
+                    p,
+                );
+            }
+        }
+    }
+
     pub(super) fn draw_own_page(&self, painter: &mut Painter<'_>) {
         let Some(page) = self.own() else {
             return;
@@ -516,6 +589,7 @@ impl<W: Window> App<W> {
             match icon {
                 // The system's pictures in their 12 px forms, as drawn.
                 Some("shield") => glyphs::draw(painter, &glyphs::SHIELD, mark, color),
+                Some("download") => glyphs::draw(painter, &glyphs::DOWNLOAD, mark, color),
                 Some(icon) => painter.icon_at(12, icon, mark.x, mark.y + (mark.h - 12) / 2, color),
                 None => glyphs::draw(painter, &glyphs::STAR, mark, color),
             }
@@ -525,10 +599,10 @@ impl<W: Window> App<W> {
             return self.draw_settings(painter);
         }
         let (field, buttons) = self.head(page);
-        let placeholder = if page == Own::History {
-            "Search history"
-        } else {
-            "Search bookmarks"
+        let (placeholder, names): (_, &[&str]) = match page {
+            Own::History => ("Search history", &["Clear data..."]),
+            Own::Bookmarks => ("Search bookmarks", &["New folder", "Import..."]),
+            _ => ("Search downloads", &["Clear list"]),
         };
         // Keys go here without a click; the field shows it once there is something in it, as the design does.
         let focused = !self.box_open() && !self.more.own.search.is_empty();
@@ -541,13 +615,11 @@ impl<W: Window> App<W> {
             false,
             placeholder,
         );
-        let name = if page == Own::History {
-            "Clear data..."
-        } else {
-            "New folder"
-        };
-        for button in buttons {
+        for (button, name) in buttons.into_iter().zip(names) {
             asks::draw_button(painter, t, button, name, false, button.contains(x, y));
+        }
+        if page == Own::Downloads {
+            return self.draw_downloads_page(painter);
         }
         self.draw_entries(painter);
     }
@@ -642,6 +714,15 @@ impl<W: Window> App<W> {
                     }
                     Control::Suggestions => self.draw_switch(painter, at, self.settings.suggest),
                     Control::Gpu => self.draw_switch(painter, at, self.settings.gpu),
+                    Control::NewTabShows => {
+                        let chosen = if self.settings.blank_tab {
+                            "Blank page"
+                        } else {
+                            "Most visited"
+                        };
+                        asks::draw_choice(painter, t, at, chosen);
+                    }
+                    Control::BookmarksBar => self.draw_switch(painter, at, self.settings.bar),
                     Control::ClearData => {
                         asks::draw_button(painter, t, at, "Clear...", false, at.contains(x, y));
                     }

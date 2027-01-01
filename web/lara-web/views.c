@@ -1,4 +1,4 @@
-/* The web views (one per tab), what they report, the input they get, and downloads. */
+/* The web views (one per tab), what they report and the input they get. */
 #include <string.h>
 
 #include "lara-web.h"
@@ -8,26 +8,18 @@ struct view {
     WebKitWebView *web;
     gboolean finding;       /* the find controller's signals are connected */
     gboolean on_gpu;        /* made while pages draw on the GPU, and not yet loaded again without it */
-};
-
-struct download {
-    int id;
-    WebKitDownload *webkit; /* NULL once over */
-    char *uri, *name;
-    gboolean failed;
-    gboolean refused;       /* the Downloads folder was not allowed */
-    char *suggested;        /* the server's name, while lara is asked about the folder */
-    gint64 sent;            /* when progress was last told */
+    gboolean private;
 };
 
 static WPEDisplay *display;
 static WebKitNetworkSession *session;
+/* The private windows' session, which keeps nothing on disk; it ends with the last private view. */
+static WebKitNetworkSession *private_session;
+static int private_views;
 static WebKitSettings *settings;
 static WebKitUserContentManager *content;
-static GHashTable *views;     /* id -> struct view */
-static GHashTable *downloads; /* id -> struct download */
+static GHashTable *views; /* id -> struct view */
 static uint32_t last_opened = LARA_OPENED_BASE;
-static int last_download;
 
 static struct view *view_of(uint32_t id) { return g_hash_table_lookup(views, GUINT_TO_POINTER(id)); }
 
@@ -172,6 +164,27 @@ static void on_hover(WebKitWebView *web, WebKitHitTestResult *hit, guint modifie
     lara_send(LARA_LINK, view->id, 0, 0, 0, 0, link ? link : "", -1);
 }
 
+struct menu_ask {
+    uint32_t view;
+    int under;
+    char *text; /* the addresses */
+};
+
+static void send_menu(struct menu_ask *ask, const char *selection)
+{
+    g_autofree char *text = g_strconcat(ask->text, selection, NULL);
+    lara_send(LARA_MENU, ask->view, ask->under, 0, 0, 0, text, -1);
+    g_free(ask->text);
+    g_free(ask);
+}
+
+static void on_selection(GObject *web, GAsyncResult *result, gpointer data)
+{
+    g_autoptr(JSCValue) value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(web), result, NULL);
+    g_autofree char *selection = value && jsc_value_is_string(value) ? jsc_value_to_string(value) : NULL;
+    send_menu(data, selection ? selection : "");
+}
+
 /* lara draws the menu: WebKit's own is never shown */
 static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *menu, WebKitHitTestResult *hit,
                                 struct view *view)
@@ -184,8 +197,15 @@ static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *menu, Web
     if (webkit_hit_test_result_context_is_image(hit)) under |= LARA_UNDER_PICTURE, picture = webkit_hit_test_result_get_image_uri(hit);
     if (webkit_hit_test_result_context_is_selection(hit)) under |= LARA_UNDER_SELECTION;
     if (webkit_hit_test_result_context_is_editable(hit)) under |= LARA_UNDER_FIELD;
-    g_autofree char *text = g_strdup_printf("%s\n%s", link ? link : "", picture ? picture : "");
-    lara_send(LARA_MENU, view->id, under, 0, 0, 0, text, -1);
+    struct menu_ask *ask = g_new0(struct menu_ask, 1);
+    ask->view = view->id;
+    ask->under = under;
+    ask->text = g_strdup_printf("%s\n%s\n", link ? link : "", picture ? picture : "");
+    /* the selected words are asked of the page, in the world of our own scripts */
+    if (under & LARA_UNDER_SELECTION)
+        webkit_web_view_evaluate_javascript(web, "window.getSelection().toString().slice(0,200)", -1, "lara", NULL,
+                                            NULL, on_selection, ask);
+    else send_menu(ask, "");
     return TRUE;
 }
 
@@ -198,7 +218,7 @@ static gboolean on_permission(WebKitWebView *web, WebKitPermissionRequest *reque
     return TRUE;
 }
 
-static struct view *view_new(uint32_t id, WebKitWebView *related);
+static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean private);
 
 /* A response that a page cannot show (a zip, a program, a file sent as "attachment") becomes a download. */
 static gboolean on_policy(WebKitWebView *web, WebKitPolicyDecision *decision, WebKitPolicyDecisionType type,
@@ -236,8 +256,7 @@ static gboolean on_leave_fullscreen(WebKitWebView *web, struct view *view)
 static WebKitWebView *on_create(WebKitWebView *web, WebKitNavigationAction *action, struct view *opener)
 {
     (void)action;
-    (void)opener;
-    struct view *view = view_new(++last_opened, web);
+    struct view *view = view_new(++last_opened, web, opener->private);
     lara_send(LARA_OPENED, view->id, 0, 0, 0, 0, NULL, -1);
     return view->web;
 }
@@ -248,24 +267,49 @@ static void on_close(WebKitWebView *web, struct view *view)
     lara_send(LARA_CLOSED, view->id, 0, 0, 0, 0, NULL, -1);
 }
 
+static void on_audio(WebKitWebView *web, GParamSpec *spec, struct view *view)
+{
+    (void)spec;
+    lara_send(LARA_AUDIO, view->id, webkit_web_view_is_playing_audio(web), webkit_web_view_get_is_muted(web), 0, 0,
+              NULL, -1);
+}
+
 static void view_free(gpointer data)
 {
     struct view *view = data;
     g_signal_handlers_disconnect_by_data(view->web, view);
     g_object_unref(view->web);
+    if (view->private && !--private_views) g_clear_object(&private_session);
     g_free(view);
 }
 
-static struct view *view_new(uint32_t id, WebKitWebView *related)
+static WebKitNetworkSession *private_network(void)
+{
+    if (!private_session) {
+        private_session = webkit_network_session_new_ephemeral();
+        lara_downloads_follow(private_session);
+        webkit_website_data_manager_set_favicons_enabled(
+            webkit_network_session_get_website_data_manager(private_session), TRUE);
+    }
+    return private_session;
+}
+
+/* related: the view whose page opened this one, which then shares its session. */
+static struct view *view_new(uint32_t id, WebKitWebView *related, gboolean private)
 {
     struct view *view = g_new0(struct view, 1);
     view->on_gpu = lara_uses_gpu();
     view->id = id;
+    view->private = private;
+    if (private) private_views++;
     view->web = related ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings,
                                        "user-content-manager", content, NULL)
-                        : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session,
+                        : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session",
+                                       private ? private_network() : session,
                                        "settings", settings, "user-content-manager", content, NULL);
     g_signal_connect(view->web, "notify::title", G_CALLBACK(on_title), view);
+    g_signal_connect(view->web, "notify::is-playing-audio", G_CALLBACK(on_audio), view);
+    g_signal_connect(view->web, "notify::is-muted", G_CALLBACK(on_audio), view);
     g_signal_connect(view->web, "notify::page-icons", G_CALLBACK(on_page_icons), view);
     g_signal_connect(view->web, "notify::uri", G_CALLBACK(on_uri), view);
     g_signal_connect(view->web, "load-changed", G_CALLBACK(on_load_changed), view);
@@ -376,145 +420,28 @@ static void find(struct view *view, int what, const char *text)
     }
 }
 
-/* ---- downloads ---- */
+/* ---- saving a page ---- */
 
-static void send_download(struct download *d, int status, const char *error)
+struct saving {
+    uint32_t view;
+    int id;
+};
+
+static void on_saved(GObject *web, GAsyncResult *result, gpointer data)
 {
-    guint64 received = 0, total = 0;
-    if (d->webkit) {
-        received = webkit_download_get_received_data_length(d->webkit);
-        WebKitURIResponse *response = webkit_download_get_response(d->webkit);
-        if (response) total = webkit_uri_response_get_content_length(response);
-    }
-    g_autofree char *text = g_strdup_printf("%s\n%s", d->name ? d->name : "", error ? error : "");
-    /* KiB rounded up: a small file that came is not "0B" */
-    lara_send(LARA_DOWNLOAD, 0, d->id, status, (int)MIN((received + 1023) / 1024, G_MAXINT),
-              (int)MIN((total + 1023) / 1024, G_MAXINT),
-              text, -1);
+    struct saving *saving = data;
+    gboolean saved = webkit_web_view_save_to_file_finish(WEBKIT_WEB_VIEW(web), result, NULL);
+    lara_send(LARA_SAVED, saving->view, saving->id, saved, 0, 0, NULL, -1);
+    g_free(saving);
 }
 
-/* A name from a server, made a visible file of the download folder that replaces nothing: "name (1).ext". */
-static char *free_path(const char *folder, const char *suggested)
+/* The page as one file (MHTML), where lara can copy it from. */
+static void save_page(struct view *view, int id, const char *path)
 {
-    g_autofree char *base = g_path_get_basename(suggested && *suggested ? suggested : "download");
-    const char *visible = base;
-    while (*visible == '.' || *visible == G_DIR_SEPARATOR) visible++;
-    if (!*visible) visible = "download";
-    const char *dot = strrchr(visible, '.');
-    int stem = dot && dot != visible ? (int)(dot - visible) : (int)strlen(visible);
-    for (int i = 0; i < 1000; i++) {
-        g_autofree char *name = i ? g_strdup_printf("%.*s (%d)%s", stem, visible, i, visible + stem) : g_strdup(visible);
-        char *path = g_build_filename(folder, name, NULL);
-        if (!g_file_test(path, G_FILE_TEST_EXISTS)) return path;
-        g_free(path);
-    }
-    return NULL;
-}
-
-static void set_destination(struct download *d, const char *folder)
-{
-    g_mkdir_with_parents(folder, 0700);
-    g_autofree char *path = free_path(folder, d->suggested);
-    g_clear_pointer(&d->suggested, g_free);
-    if (!path) {
-        webkit_download_cancel(d->webkit);
-        return;
-    }
-    g_free(d->name);
-    d->name = g_path_get_basename(path);
-    webkit_download_set_destination(d->webkit, path);
-    send_download(d, LARA_DOWNLOAD_RUNNING, NULL);
-}
-
-/* The Downloads folder needs the user's permission, which only lara can ask for: the destination is set when it
- * answers (LARA_FOLDER); WebKit waits, as the handler returns TRUE without one. */
-static gboolean on_destination(WebKitDownload *webkit, const char *suggested, struct download *d)
-{
-    (void)webkit;
-    g_free(d->suggested);
-    d->suggested = g_strdup(suggested);
-    const char *set = g_getenv("XDG_DOWNLOAD_DIR");
-    if (set && *set) set_destination(d, set);
-    else lara_send(LARA_WHERE, 0, d->id, 0, 0, 0, NULL, -1);
-    return TRUE;
-}
-
-static void folder_answered(struct download *d, gboolean allowed)
-{
-    if (!d || !d->webkit || !d->suggested) return;
-    if (allowed) {
-        g_autofree char *folder = g_build_filename(g_get_home_dir(), "Downloads", NULL);
-        set_destination(d, folder);
-        return;
-    }
-    if (!d->name) d->name = g_path_get_basename(d->suggested && *d->suggested ? d->suggested : "download");
-    g_clear_pointer(&d->suggested, g_free);
-    d->refused = TRUE;
-    webkit_download_cancel(d->webkit);
-}
-
-static void on_received(WebKitDownload *webkit, guint64 length, struct download *d)
-{
-    (void)webkit;
-    (void)length;
-    gint64 now = g_get_monotonic_time();
-    if (now - d->sent < 250 * 1000) return;
-    d->sent = now;
-    send_download(d, LARA_DOWNLOAD_RUNNING, NULL);
-}
-
-static void on_download_failed(WebKitDownload *webkit, GError *error, struct download *d)
-{
-    (void)webkit;
-    d->failed = TRUE;
-    if (d->refused) {
-        send_download(d, LARA_DOWNLOAD_FAILED, "No permission for the Downloads folder");
-        return;
-    }
-    gboolean stopped = g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER);
-    send_download(d, stopped ? LARA_DOWNLOAD_STOPPED : LARA_DOWNLOAD_FAILED, stopped ? NULL : error->message);
-}
-
-static void on_download_over(WebKitDownload *webkit, struct download *d)
-{
-    if (!d->failed) send_download(d, LARA_DOWNLOAD_DONE, NULL);
-    g_signal_handlers_disconnect_by_data(webkit, d);
-    g_clear_object(&d->webkit);
-}
-
-static void download_follow(struct download *d, WebKitDownload *webkit)
-{
-    d->webkit = g_object_ref(webkit);
-    d->failed = d->refused = FALSE;
-    g_signal_connect(webkit, "decide-destination", G_CALLBACK(on_destination), d);
-    g_signal_connect(webkit, "received-data", G_CALLBACK(on_received), d);
-    g_signal_connect(webkit, "failed", G_CALLBACK(on_download_failed), d);
-    g_signal_connect(webkit, "finished", G_CALLBACK(on_download_over), d);
-}
-
-static struct download *retrying;
-
-static void on_download_started(WebKitNetworkSession *from, WebKitDownload *webkit, gpointer data)
-{
-    (void)from;
-    (void)data;
-    struct download *d = retrying;
-    if (!d) {
-        d = g_new0(struct download, 1);
-        d->id = ++last_download;
-        d->uri = g_strdup(webkit_uri_request_get_uri(webkit_download_get_request(webkit)));
-        g_hash_table_insert(downloads, GINT_TO_POINTER(d->id), d);
-    }
-    retrying = NULL;
-    download_follow(d, webkit);
-}
-
-static void download_again(struct download *d)
-{
-    if (!d || d->webkit) return;
-    retrying = d; /* "download-started" is emitted before the call returns */
-    g_autoptr(WebKitDownload) webkit = webkit_network_session_download_uri(session, d->uri);
-    if (retrying) on_download_started(session, webkit, NULL);
+    struct saving *saving = g_new(struct saving, 1);
+    *saving = (struct saving){ view->id, id };
+    g_autoptr(GFile) file = g_file_new_for_path(path);
+    webkit_web_view_save_to_file(view->web, file, WEBKIT_SAVE_MODE_MHTML, NULL, on_saved, saving);
 }
 
 /* ---- messages of lara ---- */
@@ -524,7 +451,7 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     const int32_t *v = h->value;
     if (h->type == LARA_CREATE) {
         if (!view_of(h->view) && h->view && h->view < LARA_OPENED_BASE) {
-            WPEView *wpe = webkit_web_view_get_wpe_view(view_new(h->view, NULL)->web);
+            WPEView *wpe = webkit_web_view_get_wpe_view(view_new(h->view, NULL, v[2] != 0)->web);
             lara_view_resize(wpe, h->view, v[0], v[1]);
         }
         return;
@@ -534,14 +461,9 @@ void lara_views_handle(const struct lara_header *h, const char *text)
                                  WPE_SETTINGS_SOURCE_APPLICATION, NULL);
         return;
     }
-    if (h->type == LARA_FOLDER) {
-        folder_answered(g_hash_table_lookup(downloads, GINT_TO_POINTER(v[0])), v[1] != 0);
-        return;
-    }
-    if (h->type == LARA_CANCEL || h->type == LARA_RETRY) {
-        struct download *d = g_hash_table_lookup(downloads, GINT_TO_POINTER(v[0]));
-        if (h->type == LARA_RETRY) download_again(d);
-        else if (d && d->webkit) webkit_download_cancel(d->webkit);
+    if (h->type == LARA_FOLDER || h->type == LARA_CANCEL || h->type == LARA_RETRY || h->type == LARA_PAUSE ||
+        h->type == LARA_RESUME) {
+        lara_downloads_handle(h, session, webkit_settings_get_user_agent(settings));
         return;
     }
     if (h->type == LARA_SUGGEST) {
@@ -589,6 +511,8 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         pointer(wpe, v);
         break;
     case LARA_ANSWER:    lara_ask_answer(web, h, text); break;
+    case LARA_MUTE:      webkit_web_view_set_is_muted(web, v[0] != 0); break;
+    case LARA_SAVE_PAGE: save_page(view, v[0], text); break;
     case LARA_SCROLL:
         /* WPE counts up and left as positive; one notch is one discrete step */
         deliver(wpe, wpe_event_scroll_new(wpe, WPE_INPUT_SOURCE_MOUSE, event_time(), modifiers_of(v[3]), -v[0], -v[1],
@@ -631,7 +555,7 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     g_autofree char *cookies = g_build_filename(data_dir, "cookies.sqlite", NULL);
     webkit_cookie_manager_set_persistent_storage(webkit_network_session_get_cookie_manager(session), cookies,
                                                  WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
-    g_signal_connect(session, "download-started", G_CALLBACK(on_download_started), NULL);
+    lara_downloads_follow(session);
     /* the web views' page icons need the database */
     webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
     settings = webkit_settings_new();
@@ -639,5 +563,4 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     content = webkit_user_content_manager_new();
     lara_ask_init(session, content);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);
-    downloads = g_hash_table_new(NULL, NULL);
 }

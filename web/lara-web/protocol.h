@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 2
+#define LARA_PROTOCOL 3
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -19,7 +19,7 @@ struct lara_header {
 
 /* lara -> lara-web; value[] and text as noted */
 enum {
-    LARA_CREATE = 1,  /* width, height */
+    LARA_CREATE = 1,  /* width, height, 1: a private window's */
     LARA_DESTROY,
     LARA_ADOPT,       /* width, height: a view that a page opened */
     LARA_RESIZE,      /* width, height */
@@ -47,6 +47,10 @@ enum {
                        * -1 none); text: the typed text (prompt), "name\npassword" (auth), the file's path (file) */
     LARA_SUGGEST,     /* serial; text: the https address of a search engine's suggestions */
     LARA_CLEAR,       /* forget cookies, site data and caches */
+    LARA_MUTE,        /* 1: the page is silent, 0: it sounds again */
+    LARA_SAVE_PAGE,   /* number; text: the file to write the page to */
+    LARA_PAUSE,       /* download id */
+    LARA_RESUME,      /* download id */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -69,7 +73,7 @@ enum {
     LARA_CRASHED,
     LARA_OPENED,      /* view is the new one */
     LARA_CLOSED,
-    LARA_MENU,        /* LARA_UNDER_* bits; text: link address, newline, picture address */
+    LARA_MENU,        /* LARA_UNDER_* bits; text: link address, newline, picture address, newline, selected text */
     LARA_COPIED,      /* text */
     LARA_DOWNLOAD,    /* id, LARA_DOWNLOAD_*, received KiB, total KiB (0 unknown); text: file name, newline, error */
     LARA_ICON,        /* side; text: the page's icon, side x side pixels 0xAARRGGBB (not premultiplied, native
@@ -82,6 +86,8 @@ enum {
     LARA_CURSOR,      /* text: the CSS name of the pointer's shape over the page */
     LARA_TOOLTIP,     /* text: the title of what is under the pointer, empty for none */
     LARA_SUGGESTIONS, /* serial; text: the answer to LARA_SUGGEST as the engine sent it (JSON) */
+    LARA_AUDIO,       /* 1: the page plays sound, 1: it is muted */
+    LARA_SAVED,       /* the number of LARA_SAVE_PAGE, 1: written, 0: not */
 };
 
 /* LARA_ASK: value[2] and the text */
@@ -101,4 +107,4 @@ enum {
 enum { LARA_FIND_TEXT, LARA_FIND_NEXT, LARA_FIND_PREVIOUS, LARA_FIND_STOP };
 
 enum { LARA_UNDER_LINK = 1, LARA_UNDER_PICTURE = 2, LARA_UNDER_SELECTION = 4, LARA_UNDER_FIELD = 8 };
-enum { LARA_DOWNLOAD_RUNNING, LARA_DOWNLOAD_DONE, LARA_DOWNLOAD_STOPPED, LARA_DOWNLOAD_FAILED };
+enum { LARA_DOWNLOAD_RUNNING, LARA_DOWNLOAD_DONE, LARA_DOWNLOAD_STOPPED, LARA_DOWNLOAD_FAILED, LARA_DOWNLOAD_PAUSED };

@@ -10,7 +10,7 @@ use browser_core::bookmarks::Bookmarks;
 use browser_core::event::{Button, Event, Key};
 use browser_core::history::History;
 use browser_core::layout::{Rect, Target};
-use browser_core::wire::{self, report};
+use browser_core::wire::report;
 
 use super::asks::{Asks, Pick};
 use super::own_pages::OwnState;
@@ -24,8 +24,6 @@ use crate::platform::Window;
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 /// How long after a visit the history is written: not at every page.
 const SAVE_DELAY: Duration = Duration::from_secs(5);
-/// The most sites whose picture is kept.
-const ICONS_MAX: usize = 300;
 
 /// The tooltip the page's element asks for.
 #[derive(Default)]
@@ -41,18 +39,28 @@ pub(super) struct More {
     pub asks: Asks,
     pub pick: Pick,
     pub suggest: Suggest,
+    /// Saves that wait for the engine to write the page.
+    pub saving: Vec<super::files::Saving>,
     pub own: OwnState,
     pub history: History,
     pub marks: Bookmarks,
     /// The sites' pictures by host, for the lists of pages.
     pub icons: HashMap<String, Vec<u32>>,
     /// When the history and pictures are to be written.
-    save_at: Option<Instant>,
+    pub save_at: Option<Instant>,
     /// The pointer's shape that each page asked for.
     cursors: HashMap<u64, i32>,
     /// The shape last given to the system.
     shape: i32,
     tooltip: Tooltip,
+}
+
+impl More {
+    /// A number for one more save, unlike those of other windows.
+    pub fn next_save(&self) -> i32 {
+        static SAVES: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+        SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 /// The shape of `include/win.h`'s `enum win_cursor` for a CSS cursor name.
@@ -94,25 +102,6 @@ pub(super) fn now() -> u64 {
 }
 
 impl<W: Window> App<W> {
-    /// Reads what is kept between runs.
-    pub(super) fn load_more(&mut self) {
-        self.more.history = History::parse(&self.store.read("history"));
-        self.more.marks = Bookmarks::parse(&self.store.read("bookmarks"));
-        for line in self.store.read("icons").lines() {
-            let Some((host, hex)) = line.split_once('\t') else {
-                continue;
-            };
-            let pixels: Vec<u32> = (0..hex.len() / 8)
-                .filter_map(|i| hex.get(i * 8..i * 8 + 8))
-                .filter_map(|word| u32::from_str_radix(word, 16).ok())
-                .collect();
-            if pixels.len() == wire::ICON_SIDE * wire::ICON_SIDE && self.more.icons.len() < ICONS_MAX {
-                self.more.icons.insert(host.to_owned(), pixels);
-            }
-        }
-        self.clear_uploads();
-    }
-
     pub(super) fn save_later(&mut self) {
         self.more
             .save_at
@@ -120,7 +109,7 @@ impl<W: Window> App<W> {
     }
 
     /// Writes what waits to be written.
-    pub(super) fn save_now(&mut self) {
+    pub fn save_now(&mut self) {
         if self.more.save_at.take().is_none() {
             return;
         }
@@ -163,7 +152,7 @@ impl<W: Window> App<W> {
     }
 
     /// The longest the wait may last for `sync_more` to be in time.
-    pub(super) fn more_wait(&self) -> Option<Duration> {
+    pub fn more_wait(&self) -> Option<Duration> {
         let save = self
             .more
             .save_at
@@ -242,12 +231,12 @@ impl<W: Window> App<W> {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
             return;
         };
-        if let Some(icon) = &state.icon {
+        if let Some(icon) = state.icon.as_ref().filter(|_| !self.private) {
             let host = browser_core::address::host_name(&state.url);
             let known = self.more.icons.get(host);
             if !host.is_empty()
                 && known != Some(icon)
-                && (known.is_some() || self.more.icons.len() < ICONS_MAX)
+                && (known.is_some() || self.more.icons.len() < super::ICONS_MAX)
             {
                 self.more.icons.insert(host.to_owned(), icon.clone());
                 self.more
@@ -255,7 +244,13 @@ impl<W: Window> App<W> {
                     .get_or_insert_with(|| Instant::now() + SAVE_DELAY);
             }
         }
-        if state.is_loading || state.failure.is_some() || state.crashed || !tab.used || tab.page.is_some() {
+        if self.private
+            || state.is_loading
+            || state.failure.is_some()
+            || state.crashed
+            || !tab.used
+            || tab.page.is_some()
+        {
             return;
         }
         let changed = if tab.recorded != state.url {

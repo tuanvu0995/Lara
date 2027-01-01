@@ -44,6 +44,8 @@ pub struct View {
     pub zoom: u32,
     /// How many times the text being found is in the page; `None` until the page has answered.
     pub found: Option<u32>,
+    pub playing: bool,
+    pub muted: bool,
 }
 
 /// What was right-clicked in a page.
@@ -51,6 +53,8 @@ pub struct Clicked {
     pub link: Option<String>,
     pub picture: Option<String>,
     pub selection: bool,
+    /// The selected text, as far as a menu shows and searches for it.
+    pub selected: String,
     pub field: bool,
 }
 
@@ -83,6 +87,8 @@ pub enum EngineEvent {
     AskFolder(u64),
     /// A page entered (true) or left full screen.
     FullScreen(u64, bool),
+    /// A page was written to the file asked for (`Engine::save_page`), or not: its number.
+    Saved(i32, bool),
     /// A report that the application reads itself (`report::ASK` and those after it): view, kind, values, text.
     Report(u64, u32, [i32; 4], String),
 }
@@ -367,11 +373,12 @@ impl Engine {
             .min()
     }
 
-    pub fn create_view(&mut self, size: (i32, i32)) -> Result<u64, Error> {
+    /// A new view; a `private` one keeps nothing.
+    pub fn create_view(&mut self, size: (i32, i32), private: bool) -> Result<u64, Error> {
         self.last_view += 1;
         let id = self.last_view;
         self.views.insert(id, View::default());
-        self.send(Command::Create, id, [size.0, size.1, 0, 0], "")?;
+        self.send(Command::Create, id, [size.0, size.1, i32::from(private), 0], "")?;
         Ok(id)
     }
 
@@ -531,6 +538,23 @@ impl Engine {
         self.send(Command::Suggest, 0, [serial, 0, 0, 0], url)
     }
 
+    pub fn mute(&mut self, view: u64, muted: bool) -> Result<(), Error> {
+        self.send(Command::Mute, view, [i32::from(muted), 0, 0, 0], "")
+    }
+
+    /// Writes the view's page into the file at `path`; `EngineEvent::Saved` says when.
+    pub fn save_page(&mut self, view: u64, number: i32, path: &str) -> Result<(), Error> {
+        self.send(Command::SavePage, view, [number, 0, 0, 0], path)
+    }
+
+    pub fn pause_download(&mut self, id: u64) -> Result<(), Error> {
+        self.send(Command::Pause, 0, [id as i32, 0, 0, 0], "")
+    }
+
+    pub fn resume_download(&mut self, id: u64) -> Result<(), Error> {
+        self.send(Command::Resume, 0, [id as i32, 0, 0, 0], "")
+    }
+
     /// Forgets cookies, site data and caches.
     pub fn clear_data(&mut self) -> Result<(), Error> {
         self.send(Command::Clear, 0, [0; 4], "")
@@ -577,12 +601,23 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
             events.push(EngineEvent::Changed(id));
         }
         report::FULLSCREEN => events.push(EngineEvent::FullScreen(id, first != 0)),
+        report::SAVED => events.push(EngineEvent::Saved(first, second != 0)),
+        report::AUDIO => {
+            if let Some(view) = views.get_mut(&id) {
+                view.playing = first != 0;
+                view.muted = second != 0;
+            }
+            events.push(EngineEvent::Changed(id));
+        }
         report::DOWNLOAD => {
-            let (name, error) = text.split_once('\n').unwrap_or((&text, ""));
+            let mut lines = text.splitn(3, '\n');
+            let (name, error) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+            let source = lines.next().unwrap_or("").to_owned();
             let status = match second {
                 0 => Status::Running,
                 1 => Status::Done,
                 2 => Status::Stopped,
+                4 => Status::Paused,
                 _ => Status::Failed,
             };
             let kilobytes = |value: i32| u64::try_from(value).unwrap_or(0) * 1024;
@@ -595,16 +630,19 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
                 bytes_per_second: None,
                 error: some(error),
                 can_retry: true,
+                source,
             })));
         }
         report::MENU => {
-            let (link, picture) = text.split_once('\n').unwrap_or((&text, ""));
+            let mut lines = text.splitn(3, '\n');
+            let (link, picture) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
             events.push(EngineEvent::Menu(
                 id,
                 Box::new(Clicked {
                     link: some(link),
                     picture: some(picture),
                     selection: first & wire::UNDER_SELECTION != 0,
+                    selected: lines.next().unwrap_or("").to_owned(),
                     field: first & wire::UNDER_FIELD != 0,
                 }),
             ));

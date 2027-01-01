@@ -2,6 +2,7 @@
 //! choose. A row appears only when what it does works.
 
 use crate::address;
+use crate::bookmarks::OTHER;
 use crate::layout::Rect;
 use crate::search::Engine;
 
@@ -64,6 +65,21 @@ pub enum Command {
     ReloadTab(u64),
     CloseTab(u64),
     CloseOtherTabs(u64),
+    CloseTabsRight(u64),
+    DuplicateTab(u64),
+    PinTab(u64),
+    MuteTab(u64),
+    ReopenTab,
+    NewWindow,
+    NewPrivateWindow,
+    OpenInPrivateWindow(String),
+    SavePage,
+    /// A search for these words, in a new tab.
+    SearchText(String),
+    /// Opens the address in the front tab.
+    Open(String),
+    NewTabBlank(bool),
+    RemoveBookmark(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,6 +128,7 @@ pub fn page(can_go_back: bool, can_go_forward: bool) -> Vec<Row> {
         enabled_if(can_go_forward, item("Forward", "Alt+Right", Command::Forward)),
         item("Reload", "Ctrl+R", Command::Reload),
         Row::Separator,
+        item("Save page...", "Ctrl+S", Command::SavePage),
         select_all(),
     ]
 }
@@ -120,6 +137,11 @@ pub fn link(url: &str) -> Vec<Row> {
     let mut rows = Vec::new();
     if opens(url) {
         rows.push(item("Open in new tab", "", Command::OpenInNewTab(url.to_owned())));
+        rows.push(item(
+            "Open in private window",
+            "",
+            Command::OpenInPrivateWindow(url.to_owned()),
+        ));
         rows.push(Row::Separator);
     }
     rows.push(item("Copy link", "", Command::CopyText(url.to_owned())));
@@ -146,6 +168,8 @@ pub fn picture(url: &str) -> Vec<Row> {
 pub fn main(zoom: u32) -> Vec<Row> {
     vec![
         item("New tab", "Ctrl+T", Command::NewTab),
+        item("New window", "Ctrl+N", Command::NewWindow),
+        item("New private window", "Ctrl+Shift+N", Command::NewPrivateWindow),
         Row::Separator,
         item("History", "Ctrl+H", Command::History),
         item("Bookmarks", "Ctrl+Shift+O", Command::Bookmarks),
@@ -154,6 +178,7 @@ pub fn main(zoom: u32) -> Vec<Row> {
         Row::Zoom(zoom),
         Row::Separator,
         item("Find in page", "Ctrl+F", Command::Find),
+        item("Save page...", "Ctrl+S", Command::SavePage),
         Row::Separator,
         item("Settings", "", Command::Settings),
     ]
@@ -177,7 +202,10 @@ pub fn on_start() -> Vec<Row> {
 
 /// The folders a bookmark can be in.
 pub fn folders(names: &[String]) -> Vec<Row> {
-    let mut rows = vec![item("No folder", "", Command::Folder(String::new()))];
+    let mut rows = vec![
+        item("Bookmarks bar", "", Command::Folder(String::new())),
+        item(OTHER, "", Command::Folder(OTHER.to_owned())),
+    ];
     rows.extend(
         names
             .iter()
@@ -186,13 +214,40 @@ pub fn folders(names: &[String]) -> Vec<Row> {
     rows
 }
 
-/// Text that is selected in a page and cannot be edited.
-pub fn selection() -> Vec<Row> {
+/// The choices of the "New tab shows" drop-down.
+pub fn new_tab_shows() -> Vec<Row> {
     vec![
-        item("Copy", "Ctrl+C", Command::Copy),
-        Row::Separator,
-        select_all(),
+        item("Most visited", "", Command::NewTabBlank(false)),
+        item("Blank page", "", Command::NewTabBlank(true)),
     ]
+}
+
+/// A page on the bookmarks bar.
+pub fn bookmark(url: &str) -> Vec<Row> {
+    vec![
+        item("Open in new tab", "", Command::OpenInNewTab(url.to_owned())),
+        item(
+            "Open in private window",
+            "",
+            Command::OpenInPrivateWindow(url.to_owned()),
+        ),
+        Row::Separator,
+        item("Copy link", "", Command::CopyText(url.to_owned())),
+        item("Remove bookmark", "", Command::RemoveBookmark(url.to_owned())),
+    ]
+}
+
+/// Text that is selected in a page and cannot be edited.
+pub fn selection(engine: Engine, text: &str) -> Vec<Row> {
+    let mut rows = vec![item("Copy", "Ctrl+C", Command::Copy)];
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !words.is_empty() {
+        let shown = crate::text::fit(&words, 12);
+        let label = format!("Search {} for \"{shown}\"", engine.name());
+        rows.push(Row::Named(label, Command::SearchText(words)));
+    }
+    rows.extend([Row::Separator, select_all()]);
+    rows
 }
 
 fn editing(selected: bool) -> Vec<Row> {
@@ -221,14 +276,45 @@ pub fn address_field(selected: bool) -> Vec<Row> {
     rows
 }
 
-pub fn tab(view: u64, other_tabs: bool) -> Vec<Row> {
+/// What a tab's menu depends on.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TabState {
+    pub view: u64,
+    pub others: bool,
+    pub to_the_right: bool,
+    pub pinned: bool,
+    pub muted: bool,
+    pub can_reopen: bool,
+}
+
+pub fn tab(state: TabState) -> Vec<Row> {
+    let view = state.view;
     vec![
         item("Reload", "Ctrl+R", Command::ReloadTab(view)),
+        item("Duplicate", "", Command::DuplicateTab(view)),
+        item(
+            if state.pinned { "Unpin" } else { "Pin" },
+            "",
+            Command::PinTab(view),
+        ),
+        item(
+            if state.muted { "Unmute" } else { "Mute" },
+            "",
+            Command::MuteTab(view),
+        ),
         Row::Separator,
         item("Close", "Ctrl+W", Command::CloseTab(view)),
         enabled_if(
-            other_tabs,
+            state.others,
             item("Close other tabs", "", Command::CloseOtherTabs(view)),
+        ),
+        enabled_if(
+            state.to_the_right,
+            item("Close tabs to the right", "", Command::CloseTabsRight(view)),
+        ),
+        enabled_if(
+            state.can_reopen,
+            item("Reopen closed tab", "Ctrl+Shift+T", Command::ReopenTab),
         ),
     ]
 }
@@ -372,7 +458,13 @@ mod tests {
     fn a_link_the_browser_must_not_open_can_only_be_copied() {
         assert_eq!(
             labels(&link("https://a.example/")),
-            ["Open in new tab", "Copy link", "Save link", "Bookmark link"]
+            [
+                "Open in new tab",
+                "Open in private window",
+                "Copy link",
+                "Save link",
+                "Bookmark link"
+            ]
         );
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());
@@ -397,10 +489,10 @@ mod tests {
         let menu = Menu::at(page(true, true), 10, 20, 700, 400);
         assert_eq!(
             (menu.area.x, menu.area.y, menu.area.w, menu.area.h),
-            (10, 20, 184, 107)
+            (10, 20, 184, 129)
         );
         let corner = Menu::at(page(true, true), 690, 390, 700, 400);
-        assert_eq!((corner.area.x, corner.area.y), (506, 283));
+        assert_eq!((corner.area.x, corner.area.y), (506, 261));
     }
 
     #[test]
@@ -412,8 +504,8 @@ mod tests {
         assert_eq!(menu.highlight, Some(2));
         menu.step(true);
         menu.step(true);
-        assert_eq!(menu.command(menu.highlight.unwrap()), Some(Command::Reload));
-        menu.step(false);
         assert_eq!(menu.command(menu.highlight.unwrap()), Some(Command::SelectAll));
+        menu.step(false);
+        assert_eq!(menu.command(menu.highlight.unwrap()), Some(Command::SavePage));
     }
 }

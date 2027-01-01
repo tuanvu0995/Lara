@@ -27,6 +27,8 @@ pub enum PageCover {
     Empty,
     /// A page of the browser itself, which the app draws (`app/own_pages.rs`).
     Own,
+    /// A new tab's sites and closed tabs, which the app draws (`app/newtab.rs`).
+    NewTab,
     /// There is no engine to load the address with.
     NoEngine,
     /// The page's process ended.
@@ -53,14 +55,21 @@ pub struct Chrome<'a> {
     pub editing: Option<&'a LineEdit>,
     /// The typed text was not an address.
     pub invalid_address: bool,
-    /// The menu of the toolbar's button, or the downloads list, is open.
+    /// The menu of the toolbar's button is open.
     pub menu_open: bool,
+    /// The downloads list is open.
+    pub downloads_open: bool,
     /// How far the running downloads are, in percent.
     pub downloading: Option<i32>,
     /// The star at the end of the address field; empty where there is none.
     pub star: Rect,
     pub starred: bool,
 }
+
+/// The width of the mark of a private window.
+pub const BADGE_W: i32 = 84;
+/// The height of the bookmarks bar, its line included.
+pub const BOOKMARKS_H: i32 = 26;
 
 /// The width of the star's part of the address field.
 pub const STAR_W: i32 = 20;
@@ -250,6 +259,8 @@ impl Chrome<'_> {
         self.button(painter, self.layout.reload, reload, Target::Reload, true);
         self.draw_address(painter);
         self.draw_menu_button(painter);
+        self.draw_downloads_button(painter);
+        self.draw_badge(painter);
     }
 
     /// The menu button: filled while what it opens is open, and otherwise with a line that shows how far the
@@ -268,6 +279,22 @@ impl Chrome<'_> {
         };
         painter.boxed(area, theme::RADIUS, fill, t.line);
         glyphs::draw(painter, &glyphs::DOTS, area, t.text);
+    }
+
+    /// The downloads button, with a line that shows how far the running ones are.
+    fn draw_downloads_button(&self, painter: &mut Painter<'_>) {
+        let (t, area) = (self.theme, self.layout.downloads);
+        if area.w == 0 {
+            return;
+        }
+        if self.downloads_open {
+            painter.boxed(area, theme::RADIUS, theme::PINK, theme::PINK);
+            glyphs::draw(painter, &glyphs::DOWNLOAD, area, t.on_accent);
+            return;
+        }
+        let fill = if self.hover == Target::Downloads { t.hover } else { t.surface };
+        painter.boxed(area, theme::RADIUS, fill, t.line);
+        glyphs::draw(painter, &glyphs::DOWNLOAD, area, t.text);
         if let Some(percent) = self.downloading {
             let track = Rect {
                 x: area.x + 3,
@@ -282,6 +309,22 @@ impl Chrome<'_> {
             };
             painter.fill(done, theme::TEAL);
         }
+    }
+
+    fn draw_badge(&self, painter: &mut Painter<'_>) {
+        let (t, area) = (self.theme, self.layout.badge);
+        if area.w == 0 {
+            return;
+        }
+        painter.boxed(area, theme::RADIUS, t.text, t.text);
+        let mask = Rect {
+            x: area.x + theme::SP4,
+            w: 10,
+            ..area
+        };
+        glyphs::draw(painter, &glyphs::MASK, mask, t.bg);
+        let text_x = mask.x + mask.w + theme::SP3;
+        painter.text(SMALL, text_x, area.y, area.h, "Private", t.bg);
     }
 
     pub(crate) fn button(
@@ -359,6 +402,12 @@ impl Chrome<'_> {
                     );
                 }
             }
+            None if address::opened_name(self.url).is_some() => {
+                let name = address::opened_name(self.url).unwrap_or_default();
+                let mark = Rect { x, w: 10, ..field };
+                painter.icon("files", mark, t.dim);
+                painter.text(SMALL, x + mark.w + theme::SP3, field.y, field.h, &name, t.text);
+            }
             None if !self.url.is_empty() => {
                 let shown = address::show(self.url, self.failure);
                 let mark = Rect { x, w: 10, ..field };
@@ -403,7 +452,7 @@ impl Chrome<'_> {
                 painter.fill(page, t.bg);
                 painter.large_icon("logo", page, t.line);
             }
-            PageCover::Own => painter.fill(page, t.bg),
+            PageCover::Own | PageCover::NewTab => painter.fill(page, t.bg),
             PageCover::NoEngine => {
                 self.draw_message(painter, "No web engine yet", "Pages cannot be shown", cover)
             }

@@ -17,6 +17,7 @@ mod system;
 const WIN_FD: c_long = 0x100A;
 const WIN_CREATE: c_long = 0x1010;
 const WIN_WAIT: c_long = 0x1013;
+const WIN_CLOSE: c_long = 0x1011;
 const WIN_SET_TITLE: c_long = 0x1014;
 const WIN_SET_MENUS: c_long = 0x1015;
 const CLIP_SET: c_long = 0x1016;
@@ -425,6 +426,13 @@ impl SenosWindow {
     }
 }
 
+impl Drop for SenosWindow {
+    fn drop(&mut self) {
+        // SAFETY: Our own window; its surface is not used again.
+        unsafe { call(WIN_CLOSE, [self.id, 0, 0, 0, 0, 0]) };
+    }
+}
+
 /// `WK_*`, or with Ctrl or Alt the unshifted character of the key.
 fn key_of(key: u32) -> Option<Key> {
     Some(match key {
@@ -459,6 +467,14 @@ impl Window for SenosWindow {
 
     fn pick_file(&mut self, endings: &str) -> bool {
         system::pick_file(self.id, endings)
+    }
+
+    fn pick_save(&mut self, name: &str) -> bool {
+        system::pick_save(self.id, name)
+    }
+
+    fn end_save(&mut self, file: std::fs::File, keep: bool) -> bool {
+        system::end_save(file, keep)
     }
 
     fn take_file(&mut self) -> Option<(std::fs::File, String)> {

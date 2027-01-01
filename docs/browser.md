@@ -63,6 +63,8 @@ neither side waits for the other.
 | `ANSWER` | the answer to `ASK`: its request number, accepted or not, the chosen row, and the typed text, `name` and `password`, or the file's path |
 | `SUGGEST` | the https address of a search engine's suggestions, and a serial |
 | `CLEAR` | forget cookies, site data and caches |
+| `MUTE`, `SAVE_PAGE` | silence a page; write it to a file (MHTML) |
+| `PAUSE`, `RESUME` | a download |
 | `FIND` | find a text, the next or previous match, or stop |
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
@@ -87,6 +89,8 @@ neither side waits for the other.
 | `CURSOR` | the CSS name of the pointer's shape over the page |
 | `TOOLTIP` | the title of what is under the pointer |
 | `SUGGESTIONS` | what the search engine answered to `SUGGEST` |
+| `AUDIO` | the page plays sound, or is muted |
+| `SAVED` | the page of `SAVE_PAGE` was written, or not |
 
 Rules:
 
@@ -507,6 +511,52 @@ On X11 there is no chooser and the field is refused.
 - **Clear data** (History, Settings > Privacy): history and site pictures by `lara`; cookies, site data and caches by
   the engine (`CLEAR`). Bookmarks stay. The lists of downloads and tabs stay.
 
+## Windows and tabs
+
+```mermaid
+flowchart LR
+    B["browser.rs: the loop"] -- lends what is shared --> A1["window 1 (App)"]
+    B -- lends what is shared --> A2["window 2 (App)"]
+    B --- S["Shared: engine, settings, history,<br/>bookmarks, downloads, closed tabs"]
+    S --> W["one lara-web"]
+```
+
+All windows are one process with one engine. Each window is an `App`; while it is served, what all have in common is
+swapped into it (`app/shared.rs`) and back. Closing the last tab closes that window; the program ends with the last
+window.
+
+- **Private window** (Ctrl+Shift+N, or a link's menu): its views are made in an engine session that keeps nothing on
+  disk and ends with the last of them. No history, closed tabs, site pictures, saved tabs or search suggestions come
+  from it. Bookmarks can be added; downloaded files stay.
+- **Pinned tabs**: narrow, first, without a close button; kept in `pinned` and opened at every start. They need a
+  MeoOS whose title bar widget has `Tab::pinned` (`rust/meokit/src/titletabs.rs`).
+- **Duplicate** loads the same address in a new tab beside (the history of the tab is not copied). **Reopen closed
+  tab** (Ctrl+Shift+T) keeps the last 25 of this run. **Mute** silences a page; a tab that sounds shows a speaker.
+- **Search tabs** (the strip's arrow, or Ctrl+Shift+A): a list with a search field over titles and addresses.
+
+## The bookmarks bar, import and the new tab
+
+- The bar (Ctrl+Shift+B, Settings > Appearance; off at first) shows the bar's pages, then the folders; what does not
+  fit is left out. A folder opens as a menu. A page's right click offers a new tab, a private window, its link and
+  removal.
+- **Import** (Bookmarks page): an HTML file as Chrome and Firefox export it. Its bookmarks bar goes to the bar, folders
+  become folders (they do not nest; at most 12, the rest goes to "Other bookmarks"), the rest to "Other bookmarks".
+- **New tab**: the six sites visited most and the three tabs closed last; Settings > General > "New tab shows" can
+  make it blank.
+
+## Downloads, saving and opening
+
+- **Downloads page** (Ctrl+J, the menu): this run's downloads with a search field, "Clear list", and for each one
+  pause or resume and cancel while it runs, retry when it failed, and "show in Files" when done. A finished file
+  cannot be opened from Lara. The toolbar gets a downloads button with the first one.
+- **Pause.** WebKit cannot pause. `lara-web` keeps the file that came as `<name>.part`, cancels, and resumes with its
+  own request (libsoup) for the rest, with the session's cookies; a server that does not answer the range sends the
+  whole file again. Closing Lara leaves the `.part` file.
+- **Save page** (Ctrl+S): the system's save dialog; the engine writes one MHTML file, which is copied into the file
+  the dialog made.
+- **Open file** (Ctrl+O): the chosen file is copied into Lara's folder and shown from there, so a page's files beside
+  it are not found.
+
 ## Sound and video
 
 Checked 2027-01-01 in ARM64 QEMU (HVF, `AUDIO=1`, virtio-sound recorded to a file), MeoOS `82b0a319`: a WebM of VP8
@@ -537,9 +587,10 @@ what is under the pointer. It does not look inside closed shadow roots.
 - **Toolbar**: back, forward, reload (stop while loading), the address with the star, and the menu button (New tab,
   History, Bookmarks, Downloads, Zoom with its two buttons, Find in page, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
-- **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
-  tab), Edit (Cut, Copy, Paste, Select all, Find) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
-  is nowhere to go; the system adds its own items (Close window, Quit, the Window and Help menus).
+- **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (new tab, windows, reopen, open address, open file,
+  save page, close tab), Edit (cut, copy, paste, select all, find), View (reload, back, forward, zoom, bookmarks bar),
+  History (all history, clear, recently closed, recently visited) and Bookmarks (this page, all tabs, all bookmarks,
+  the bar's pages and folders). What cannot be done is dimmed; the system adds its own items.
 - **Full screen** of a page (a video's button, `requestFullscreen`): the window goes full screen
   (`win_set_fullscreen`, allowed right after the click) and the page alone fills it, without tabs or toolbar. Esc, the
   page, or the system (Leader, focus loss) ends it; lara-web reports `FULLSCREEN`, lara answers `UNFULLSCREEN` when
@@ -576,15 +627,19 @@ what is under the pointer. It does not look inside closed shadow roots.
 | Ctrl+Tab, Ctrl+Shift+Tab | next, previous tab |
 | Ctrl+L | edit the address; Enter loads, Escape leaves |
 | Ctrl+R, F5 | reload or stop |
-| Ctrl+J | the downloads list |
+| Ctrl+J | the Downloads page |
 | Ctrl+H, Ctrl+Shift+O | History, Bookmarks |
 | Ctrl+D | bookmark the page |
+| Ctrl+N, Ctrl+Shift+N | new window, new private window |
+| Ctrl+Shift+T, Ctrl+Shift+A | reopen closed tab, search tabs |
+| Ctrl+Shift+B | show or hide the bookmarks bar |
+| Ctrl+S, Ctrl+O | save page, open file |
 | Alt+Left, Alt+Right | back, forward |
 | Ctrl+F | find in the page: a find bar under the toolbar (the page starts below it), found as typed, "1 of 2" beside the field, up/down and close buttons; Enter or F3 next, Shift+Enter or Shift+F3 previous, Escape closes (`app/find.rs`) |
 | Ctrl+=, Ctrl+-, Ctrl+0 | zoom the tab's page in, out, back to 100% (50% to 300%) |
 | Ctrl+X, Ctrl+C, Ctrl+V, Ctrl+A | cut, copy, paste, select all, in the address field and in pages |
 
-**Downloads** (the menu button, or Ctrl+J; a 320 px list under the button, newest first). Each job shows its
+**Downloads** (the toolbar's downloads button: a 320 px list under it, newest first). Each job shows its
 name, and while it runs a bar, what arrived and the time left; a failed one shows why, in red, and how far it
 got ("12.0M of 36.2M" when the size is known). Its button
 stops a running download or tries a failed one again. Files are saved without a question into
@@ -601,7 +656,7 @@ engine keeps a leading dot, so the browser renames a finished hidden file (`../.
 downloads of this run; those that do not fit the window are not shown; closing the window ends the running
 ones. A finished download's button opens Files at it with it selected (MeoOS's `win_show_in_files`, which takes the
 file open, never its path, and only right after a click; Linux has no such call, so the button does nothing there).
-Not there: pausing, clearing the list.
+Pausing and clearing the list are on the Downloads page (above).
 
 **Links from other apps** (MeoOS only). The package declares `accepts = open text/uri-list`, so an app such as Mail
 can hand over a link with `handoff_send` (MeoOS docs/handoff.md). It opens in a new tab, or in the current one if that
@@ -632,19 +687,14 @@ press outside only closes). A row is there only when what it does works.
 
 | On | Rows |
 |---|---|
-| a page | Back, Forward (dimmed when there is nowhere to go), Reload, Select all |
-| a link | Open in new tab, Copy link, Save link (only Copy link for `javascript:` and the like) |
+| a page | Back, Forward (dimmed when there is nowhere to go), Reload, Save page, Select all |
+| a link | Open in new tab, Open in private window, Copy link, Save link, Bookmark link (only Copy link for `javascript:` and the like) |
 | a picture | Open in new tab, Save picture. A picture that is a link gets the link's menu |
-| selected text | Copy, Select all |
+| selected text | Copy, Search with the chosen engine, Select all |
 | a text field of a page | Cut, Copy (dimmed without a selection), Paste, Select all |
 | the address field | Cut, Copy, Paste, Paste and open, Select all |
-| a tab | Reload, Close, Close other tabs |
-
-"Save link" and "Save picture" save into the download folder without asking. The design words them "Save ...
-as...", which waits for a file dialog. The drawn
-"Copy picture" is left out: the clipboard holds text only. The engine finds out what was clicked;
-of its description the browser reads the kind, whether there is a selection or a text field, and the first
-address (`ipc_types.rs`).
+| a tab | Reload, Duplicate, Pin, Mute, Close, Close other tabs, Close tabs to the right, Reopen closed tab |
+| a page on the bookmarks bar | Open in new tab, Open in private window, Copy link, Remove bookmark |
 
 **Clipboard**: text only. In a page the engine acts on the keys itself; it hands what was copied to the
 browser and asks for the text when it pastes. A script that reads the clipboard by itself is refused. A text
@@ -790,8 +840,7 @@ platform.
 ## Not done
 
 - Sound and video on the PC and on x86-64 (tested in ARM64 QEMU only, below).
-- Private tabs and windows, pinned tabs, the bookmarks bar, bookmark import, the new tab page, passwords,
-  permissions (camera, location, notifications): later phases.
+- Passwords, permissions (camera, location, notifications), blocking, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.

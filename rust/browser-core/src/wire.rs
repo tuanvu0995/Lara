@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 2;
+pub const PROTOCOL: i32 = 3;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -43,6 +43,13 @@ pub enum Command {
     Suggest,
     /// Forget cookies, site data and caches.
     Clear,
+    /// value[0] = 1: silent.
+    Mute,
+    /// value[0] = a number; the text: the file to write the page to.
+    SavePage,
+    /// value[0] = download id.
+    Pause,
+    Resume,
 }
 
 /// Numbers of what the engine sends.
@@ -80,6 +87,10 @@ pub mod report {
     pub const TOOLTIP: u32 = 123;
     /// value[0] = the serial of `Command::Suggest`; the text: the engine's answer.
     pub const SUGGESTIONS: u32 = 124;
+    /// value[0] = 1: the page plays sound; value[1] = 1: it is muted.
+    pub const AUDIO: u32 = 125;
+    /// value[0] = the number of `Command::SavePage`; value[1] = 1: written.
+    pub const SAVED: u32 = 126;
 }
 
 /// The side of a page's icon (`report::ICON`).

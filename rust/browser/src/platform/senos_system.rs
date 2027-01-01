@@ -2,12 +2,15 @@
 //! time zone for the dates of the history (include/tz.h).
 
 use std::ffi::{c_char, c_long};
-use std::os::fd::{FromRawFd, OwnedFd};
+use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
 
 use super::call;
 
 const FILE_PICK: c_long = 0x1140;
 const FILE_PICK_TAKE: c_long = 0x1141;
+const FILE_PICK_COMMIT: c_long = 0x1145;
+/// `C3_PICK_SAVE`.
+const PICK_SAVE: u32 = 3;
 const SETTING_GET_STR: c_long = 0x1021;
 const TZ_TABLE: c_long = 0x1038;
 /// `C3_PICK_ALL`.
@@ -61,6 +64,33 @@ pub fn pick_file(win: c_long, endings: &str) -> bool {
     // Endings that the system does not take must not keep the chooser away.
     pick.endings = [0; ENDINGS_MAX];
     !endings.is_empty() && ask(&pick) > 0
+}
+
+/// Asks the user where to save a file of the suggested name, which the caller has made one the system takes.
+pub fn pick_save(win: c_long, name: &str) -> bool {
+    let mut pick = Pick {
+        size: size_of::<Pick>() as u32,
+        kind: PICK_SAVE,
+        endings: [0; ENDINGS_MAX],
+        name: [0; NAME_MAX],
+    };
+    let length = name.len().min(NAME_MAX - 1);
+    pick.name[..length].copy_from_slice(&name.as_bytes()[..length]);
+    // SAFETY: The request, whose texts end in a NUL.
+    unsafe { call(FILE_PICK, [win, (&raw const pick) as c_long, 0, 0, 0, 0]) > 0 }
+}
+
+/// Commits or discards the new file that `take_file` gave for a save; it is closed either way.
+pub fn end_save(file: std::fs::File, keep: bool) -> bool {
+    let fd = file.into_raw_fd();
+    // SAFETY: Our descriptor, which the call takes over.
+    let done = unsafe { call(FILE_PICK_COMMIT, [fd.into(), c_long::from(keep), 0, 0, 0, 0]) } == 0;
+    if !done {
+        // After a failed commit the new file is discarded.
+        // SAFETY: As above; a descriptor closed already answers -EBADF.
+        unsafe { call(FILE_PICK_COMMIT, [fd.into(), 0, 0, 0, 0, 0]) };
+    }
+    done
 }
 
 /// The chosen file and its base name.

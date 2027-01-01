@@ -24,7 +24,7 @@ pub(super) struct Suggest {
     items: Vec<Suggestion>,
     highlight: Option<usize>,
     /// The number of the last question to the engine.
-    serial: i32,
+    pub serial: i32,
     answers: Vec<String>,
 }
 

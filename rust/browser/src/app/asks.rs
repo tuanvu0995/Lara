@@ -39,6 +39,8 @@ pub(super) enum Purpose {
     },
     NewFolder,
     Clear,
+    /// Something to tell, with nothing to decide.
+    Note,
 }
 
 /// A box with a title, text, fields and buttons.
@@ -103,15 +105,25 @@ pub(super) struct Asks {
     pub own: Option<Box<Form>>,
 }
 
+/// What the system's chooser was opened for.
+#[derive(Clone, Copy)]
+pub(super) enum Waiting {
+    /// A page's file field: view and request.
+    Upload(u64, i32),
+    /// A page to open.
+    Open,
+    /// Bookmarks of another browser.
+    Import,
+    /// Where to save the page of this view.
+    Save(u64),
+}
+
 /// A file on its way to a page: the system's chooser, then the copy.
 #[derive(Default)]
 pub(super) struct Pick {
-    /// The view and request that wait for a file.
-    waiting: Option<(u64, i32)>,
+    waiting: Option<Waiting>,
     /// The copy that is being made: readable when done, which its thread says by closing its end.
-    copying: Option<(OwnedFd, u64, i32, std::thread::JoinHandle<Option<PathBuf>>)>,
-    /// The number of the last copy, for a folder of its own.
-    last: u32,
+    copying: Option<(OwnedFd, Waiting, std::thread::JoinHandle<Option<PathBuf>>)>,
 }
 
 /// The host of an address, as a question's title.
@@ -263,39 +275,57 @@ impl<W: Window> App<W> {
         self.more.asks.pages.remove(&view);
     }
 
+    pub(super) fn choosing_free(&self) -> bool {
+        self.more.pick.waiting.is_none() && self.more.pick.copying.is_none()
+    }
+
+    pub(super) fn wait_for_file(&mut self, waiting: Waiting) {
+        self.more.pick.waiting = Some(waiting);
+    }
+
     fn ask_file(&mut self, view: u64, request: i32, endings: &str) -> Result<(), Error> {
-        let free = self.more.pick.waiting.is_none() && self.more.pick.copying.is_none();
-        if free && self.view() == Some(view) && self.window.pick_file(endings) {
-            self.more.pick.waiting = Some((view, request));
+        if self.choosing_free() && self.view() == Some(view) && self.window.pick_file(endings) {
+            self.wait_for_file(Waiting::Upload(view, request));
             return Ok(());
         }
         self.engine.answer(view, request, false, -1, "")
     }
 
-    /// The chooser closed: the file is copied on a thread, so that a large one does not stop the window.
+    /// The chooser closed. A file for the engine is copied on a thread, so that a large one does not stop the
+    /// window.
     pub(super) fn file_picked(&mut self) -> Result<(), Error> {
-        let Some((view, request)) = self.more.pick.waiting.take() else {
+        let Some(waiting) = self.more.pick.waiting.take() else {
             return Ok(());
         };
-        let Some((file, name)) = self.window.take_file() else {
-            return self.engine.answer(view, request, false, -1, "");
+        let refused = |app: &mut Self| match waiting {
+            Waiting::Upload(view, request) => app.engine.answer(view, request, false, -1, ""),
+            _ => Ok(()),
         };
+        let Some((file, name)) = self.window.take_file() else {
+            return refused(self);
+        };
+        match waiting {
+            Waiting::Import => {
+                self.imported(file);
+                return Ok(());
+            }
+            Waiting::Save(view) => return self.save_chosen(view, file),
+            Waiting::Upload(..) | Waiting::Open => {}
+        }
         let mut ends = [0; 2];
         // SAFETY: A place for the two descriptors.
         if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return self.engine.answer(view, request, false, -1, "");
+            return refused(self);
         }
         // SAFETY: Both were just made and are ours.
         let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-        self.more.pick.last += 1;
-        let folder = self
-            .uploads_folder()
-            .map(|folder| folder.join(self.more.pick.last.to_string()));
+        let number = self.more.next_save().to_string();
+        let folder = self.uploads_folder().map(|folder| folder.join(number));
         let copy = std::thread::spawn(move || {
             let _done = write;
             copy_to(file, folder?, &name)
         });
-        self.more.pick.copying = Some((read, view, request, copy));
+        self.more.pick.copying = Some((read, waiting, copy));
         Ok(())
     }
 
@@ -308,24 +338,30 @@ impl<W: Window> App<W> {
             .map_or(-1, |copy| copy.0.as_raw_fd())
     }
 
-    /// Gives the page the copy that is done.
+    /// Gives the copy that is done to who waits for it.
     pub(super) fn finish_copy(&mut self) -> Result<(), Error> {
         if !self
             .more
             .pick
             .copying
             .as_ref()
-            .is_some_and(|copy| copy.3.is_finished())
+            .is_some_and(|copy| copy.2.is_finished())
         {
             return Ok(());
         }
-        let Some((_, view, request, copy)) = self.more.pick.copying.take() else {
+        let Some((_, waiting, copy)) = self.more.pick.copying.take() else {
             return Ok(());
         };
         let path = copy.join().ok().flatten();
-        match path.as_ref().and_then(|path| path.to_str()) {
-            Some(path) => self.engine.answer(view, request, true, -1, path),
-            None => self.engine.answer(view, request, false, -1, ""),
+        match waiting {
+            Waiting::Upload(view, request) => match path.as_ref().and_then(|path| path.to_str()) {
+                Some(path) => self.engine.answer(view, request, true, -1, path),
+                None => self.engine.answer(view, request, false, -1, ""),
+            },
+            _ => match path {
+                Some(path) => self.open_in_tab(&super::files::file_url(&path)),
+                None => Ok(()),
+            },
         }
     }
 
@@ -334,7 +370,7 @@ impl<W: Window> App<W> {
     }
 
     /// The copies made for pages are not kept after the run that made them.
-    pub(super) fn clear_uploads(&self) {
+    pub fn clear_uploads(&self) {
         if let Some(folder) = self.uploads_folder() {
             let _ = std::fs::remove_dir_all(folder);
         }
@@ -436,7 +472,7 @@ impl<W: Window> App<W> {
                 self.save_marks();
             }
             Purpose::Clear if accepted => self.clear_data()?,
-            Purpose::NewFolder | Purpose::Clear => {}
+            Purpose::NewFolder | Purpose::Clear | Purpose::Note => {}
         }
         Ok(())
     }

@@ -61,6 +61,11 @@ pub struct Layout {
     pub menu: Rect,
     /// The find bar under the toolbar, while it is open.
     pub find: Option<FindBar>,
+    /// The downloads button and the mark of a private window, left of the menu button; empty when not there.
+    pub downloads: Rect,
+    pub badge: Rect,
+    /// The bookmarks bar under the toolbar; empty when not there.
+    pub bar: Rect,
     pub page: Rect,
 }
 
@@ -91,6 +96,7 @@ pub enum Target {
     Reload,
     Address,
     Menu,
+    Downloads,
     FindField,
     FindPrevious,
     FindNext,
@@ -216,8 +222,50 @@ impl Layout {
             address,
             menu,
             find: None,
+            downloads: Rect::default(),
+            badge: Rect::default(),
+            bar: Rect::default(),
             page,
         }
+    }
+
+    /// Takes room from the address field for the mark of a private window and the downloads button.
+    pub fn add_toolbar_extras(&mut self, badge_w: i32, downloads: bool, m: &Metrics) {
+        if self.toolbar.h == 0 {
+            return;
+        }
+        let mut right = self.menu.x - m.control_gap;
+        let mut take = |w: i32| {
+            right -= w;
+            let area = Rect {
+                x: right,
+                w,
+                ..self.menu
+            };
+            right -= m.control_gap;
+            area
+        };
+        if badge_w > 0 {
+            self.badge = take(badge_w);
+        }
+        if downloads {
+            self.downloads = take(m.icon_button_width);
+        }
+        self.address.w = (right - self.address.x).max(0);
+    }
+
+    /// Puts the bookmarks bar under the toolbar; the page starts below it. Before the find bar, if both.
+    pub fn add_bookmarks_bar(&mut self, height: i32) {
+        if self.toolbar.h == 0 {
+            return;
+        }
+        self.bar = Rect {
+            y: self.toolbar.y + self.toolbar.h,
+            h: height,
+            ..self.toolbar
+        };
+        self.page.h = (self.page.h - height).max(0);
+        self.page.y += height;
     }
 
     /// Puts the find bar under the toolbar; the page starts below it.
@@ -226,7 +274,7 @@ impl Layout {
             return;
         }
         let bar = Rect {
-            y: self.toolbar.y + self.toolbar.h,
+            y: self.page.y,
             h: m.toolbar_height + m.border,
             ..self.toolbar
         };
@@ -283,6 +331,7 @@ impl Layout {
     /// Without the toolbar, for the pages the browser shows itself: they begin where it did.
     pub fn without_toolbar(&mut self) {
         let top = self.toolbar.y;
+        self.find = None;
         self.page.h += self.page.y - top;
         self.page.y = top;
         for area in [
@@ -292,6 +341,9 @@ impl Layout {
             &mut self.reload,
             &mut self.address,
             &mut self.menu,
+            &mut self.downloads,
+            &mut self.badge,
+            &mut self.bar,
         ] {
             *area = Rect::default();
         }
@@ -339,6 +391,7 @@ impl Layout {
             (self.forward, Target::Forward),
             (self.reload, Target::Reload),
             (self.menu, Target::Menu),
+            (self.downloads, Target::Downloads),
             (self.address, Target::Address),
             (self.page, Target::Page),
         ];

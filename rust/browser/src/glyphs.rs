@@ -1,5 +1,5 @@
-//! The pictures the design has and the system's icons do not: a star, a magnifying glass, a shield and the
-//! menu button's three dots.
+//! The pictures the design has and the system's icons do not: a star, a magnifying glass, a shield, the menu
+//! button's three dots, downloads' arrow and the mask of a private window.
 
 use browser_core::layout::Rect;
 
@@ -58,6 +58,53 @@ pub const DOTS: [&str; SIDE] = [
     "    ##    ",
     "    ##    ",
 ];
+
+/// An arrow into a tray: downloads.
+pub const DOWNLOAD: [&str; SIDE] = [
+    "    ##    ",
+    "    ##    ",
+    "    ##    ",
+    " ######## ",
+    "  ######  ",
+    "   ####   ",
+    "    ##    ",
+    "          ",
+    "##########",
+    "          ",
+];
+
+/// The mask of a private window.
+pub const MASK: [&str; SIDE] = [
+    "          ",
+    "          ",
+    " ###  ### ",
+    "#   ##   #",
+    "#        #",
+    "#  #  #  #",
+    "#        #",
+    " #  ##  # ",
+    "  ##  ##  ",
+    "          ",
+];
+
+/// The glyph centred in `area`, each of its pixels `size` wide.
+pub fn draw_scaled(painter: &mut Painter<'_>, glyph: &[&str; SIDE], area: Rect, color: u32, size: i32) {
+    let side = SIDE as i32 * size;
+    let (x, y) = (area.x + (area.w - side) / 2, area.y + (area.h - side) / 2);
+    for (dy, row) in glyph.iter().enumerate() {
+        for (dx, mark) in row.bytes().enumerate() {
+            if mark != b' ' {
+                let at = Rect {
+                    x: x + dx as i32 * size,
+                    y: y + dy as i32 * size,
+                    w: size,
+                    h: size,
+                };
+                painter.fill(at, color);
+            }
+        }
+    }
+}
 
 /// The glyph centred in `area`.
 pub fn draw(painter: &mut Painter<'_>, glyph: &[&str; SIDE], area: Rect, color: u32) {

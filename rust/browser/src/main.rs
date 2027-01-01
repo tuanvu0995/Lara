@@ -2,6 +2,7 @@
 //! docs/browser.md.
 
 mod app;
+mod browser;
 mod chrome;
 mod diagnose;
 mod engine;
@@ -101,13 +102,10 @@ fn run() -> Result<(), Error> {
     } else {
         engine::Engine::absent()
     };
-    let mut app = app::App::new(window, engine, theme, &addresses)?;
-    app.set_network(network);
-    if follows_system {
-        app.follow_system_theme();
-    }
-    app.open_handed_links()?;
-    app.run()
+    let open = Box::new(move || SystemWindow::open("Browser", size.0, size.1));
+    let mut browser = browser::Browser::new(engine, theme, follows_system, open);
+    browser.set_network(network);
+    browser.run(window, &addresses)
 }
 
 fn main() {
