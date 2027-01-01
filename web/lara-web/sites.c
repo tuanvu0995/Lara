@@ -11,7 +11,9 @@
 
 struct policy {
     gboolean popups, autoplay;
+    int notifications; /* enum notify */
 };
+enum notify { NOTIFY_ASK, NOTIFY_ALLOWED, NOTIFY_BLOCKED };
 
 static GHashTable *policies; /* host -> struct policy */
 static struct policy usual;
@@ -20,6 +22,25 @@ static WebKitNetworkSession *session;
 static WebKitUserContentFilterStore *store;
 static SoupSession *http;
 
+/* The origins of the hosts with a choice. The choices are kept by host, so only the usual ports are named. */
+static void on_initialize_notifications(WebKitWebContext *context)
+{
+    GList *allowed = NULL, *refused = NULL;
+    GHashTableIter iter;
+    const char *host;
+    struct policy *policy;
+    g_hash_table_iter_init(&iter, policies);
+    while (g_hash_table_iter_next(&iter, (gpointer *)&host, (gpointer *)&policy)) {
+        if (policy->notifications == NOTIFY_ASK) continue;
+        GList **list = policy->notifications == NOTIFY_ALLOWED ? &allowed : &refused;
+        *list = g_list_prepend(*list, webkit_security_origin_new("https", host, 0));
+        *list = g_list_prepend(*list, webkit_security_origin_new("http", host, 0));
+    }
+    webkit_web_context_initialize_notification_permissions(context, allowed, refused);
+    g_list_free_full(allowed, (GDestroyNotify)webkit_security_origin_unref);
+    g_list_free_full(refused, (GDestroyNotify)webkit_security_origin_unref);
+}
+
 void lara_sites_init(WebKitNetworkSession *network, WebKitUserContentManager *of, const char *cache_dir)
 {
     session = network;
@@ -27,20 +48,25 @@ void lara_sites_init(WebKitNetworkSession *network, WebKitUserContentManager *of
     policies = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
     g_autofree char *folder = g_build_filename(cache_dir, "filters", NULL);
     store = webkit_user_content_filter_store_new(folder);
+    /* Each new web process starts with what was chosen, so that Notification.permission says so. */
+    g_signal_connect(webkit_web_context_get_default(), "initialize-notification-permissions",
+                     G_CALLBACK(on_initialize_notifications), NULL);
 }
 
 /* ---- pop-ups and autoplay ---- */
 
-/* Lines "host TAB popups TAB autoplay", each 0 or 1; the host "*" is for all others. */
+/* Lines "host TAB popups TAB autoplay TAB notifications" (protocol.h); the host "*" is for all others. */
 void lara_sites_policy(const char *text)
 {
     g_hash_table_remove_all(policies);
-    usual = (struct policy){ FALSE, FALSE };
+    usual = (struct policy){ FALSE, FALSE, NOTIFY_ASK };
     g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
     for (char **line = lines; *line; line++) {
-        g_auto(GStrv) fields = g_strsplit(*line, "\t", 3);
-        if (g_strv_length(fields) != 3) continue;
-        struct policy policy = { fields[1][0] == '1', fields[2][0] == '1' };
+        g_auto(GStrv) fields = g_strsplit(*line, "\t", 4);
+        if (g_strv_length(fields) != 4) continue;
+        int notifications = fields[3][0] == '1' ? NOTIFY_ALLOWED
+                            : fields[3][0] == '2' ? NOTIFY_BLOCKED : NOTIFY_ASK;
+        struct policy policy = { fields[1][0] == '1', fields[2][0] == '1', notifications };
         if (!strcmp(fields[0], "*")) usual = policy;
         else g_hash_table_insert(policies, g_strdup(fields[0]), g_memdup2(&policy, sizeof policy));
     }
@@ -66,6 +92,22 @@ void lara_sites_navigate(WebKitPolicyDecision *decision, const char *uri)
 
 /* ---- notifications ---- */
 
+/* navigator.permissions.query(): only notifications have a state of their own. */
+static gboolean on_query(WebKitWebView *web, WebKitPermissionStateQuery *query, gpointer data)
+{
+    (void)data;
+    if (strcmp(webkit_permission_state_query_get_name(query), "notifications")) return FALSE;
+    WebKitSecurityOrigin *origin = webkit_permission_state_query_get_security_origin(query);
+    const char *host = webkit_security_origin_get_host(origin);
+    struct policy *chosen = host ? g_hash_table_lookup(policies, host) : NULL;
+    int notifications = webkit_web_view_get_network_session(web) != session ? NOTIFY_BLOCKED
+                        : chosen ? chosen->notifications : usual.notifications;
+    webkit_permission_state_query_finish(query, notifications == NOTIFY_ALLOWED ? WEBKIT_PERMISSION_STATE_GRANTED
+                                                : notifications == NOTIFY_BLOCKED ? WEBKIT_PERMISSION_STATE_DENIED
+                                                                                  : WEBKIT_PERMISSION_STATE_PROMPT);
+    return TRUE;
+}
+
 static gboolean on_notification(WebKitWebView *web, WebKitNotification *notification, gpointer id)
 {
     (void)web;
@@ -83,6 +125,7 @@ static gboolean on_notification(WebKitWebView *web, WebKitNotification *notifica
 void lara_sites_attach(WebKitWebView *web, uint32_t id)
 {
     g_signal_connect(web, "show-notification", G_CALLBACK(on_notification), GUINT_TO_POINTER(id));
+    g_signal_connect(web, "query-permission-state", G_CALLBACK(on_query), NULL);
 }
 
 /* ---- the content filter ---- */

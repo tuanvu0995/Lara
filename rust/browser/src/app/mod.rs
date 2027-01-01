@@ -347,6 +347,7 @@ impl<W: Window> App<W> {
             self.invalid_address = false;
             self.held = None;
             self.more.asks.own = None;
+            self.more.panel = None;
         }
         self.engine
             .set_focus(view, self.focused && self.editing.is_none())
@@ -1196,7 +1197,7 @@ impl<W: Window> App<W> {
             menu_open: self.main_menu_open(),
             downloads_open: self.downloads.open,
             downloading: self.downloads.jobs.running_percent(),
-            marks: self.refused_mark().w,
+            marks: self.permission_mark().w,
             star: self.star_area(),
             starred: self.starred(),
         };

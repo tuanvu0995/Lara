@@ -51,7 +51,8 @@ enum {
     LARA_SAVE_PAGE,   /* number; text: the file to write the page to */
     LARA_PAUSE,       /* download id */
     LARA_RESUME,      /* download id */
-    LARA_POLICY,      /* text: lines "host TAB popups TAB autoplay", each 0 or 1; host "*": all others */
+    LARA_POLICY,      /* text: lines "host TAB popups TAB autoplay TAB notifications"; host "*": all others.
+                       * popups and autoplay are 0 or 1; notifications 0: ask, 1: allowed, 2: blocked */
     LARA_SLEEP,       /* the view's page is given up; its history is kept */
     LARA_WAKE,        /* width, height: load the page of a sleeping view again */
     LARA_FILTER,      /* 1: block trackers, 1: the rules are new; text: the file of rules */

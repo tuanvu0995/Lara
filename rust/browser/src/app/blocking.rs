@@ -103,7 +103,8 @@ impl<W: Window> App<W> {
 
     /// Makes the rules from the lists that are there and hands them to the engine.
     pub(super) fn rebuild_rules(&mut self) -> Result<(), Error> {
-        let (Some(folder), Some(rules), true) = (self.filters_folder(), self.rules_path(), self.settings.block)
+        let (Some(folder), Some(rules), true) =
+            (self.filters_folder(), self.rules_path(), self.settings.block)
         else {
             return Ok(());
         };

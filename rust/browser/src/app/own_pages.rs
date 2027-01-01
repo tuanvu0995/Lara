@@ -223,7 +223,7 @@ impl<W: Window> App<W> {
                 library::sidebar(self.layout.page, library::SETTINGS_SIDEBAR_W, sections.len())
                     .into_iter()
                     .zip(sections)
-                    .map(|(area, &section)| {
+                    .map(|(area, section)| {
                         let icon = match section {
                             Section::General => "gear",
                             Section::Appearance => "sun",
@@ -398,7 +398,7 @@ impl<W: Window> App<W> {
                 self.apply_blocking()?;
             }
             Control::Sleep => {
-                self.settings.awake = !self.settings.awake;
+                self.settings.sleep = !self.settings.sleep;
                 self.save_settings();
             }
             Control::SleepAfter => self.open_menu(menu::sleep_after(), below.0, below.1),
@@ -802,7 +802,7 @@ impl<W: Window> App<W> {
                         let x = at.x - theme::SP4 - width;
                         painter.text(SMALL, x, row.row.y, row.row.h, note, t.dim);
                     }
-                    Control::Sleep => self.draw_switch(painter, at, !self.settings.awake),
+                    Control::Sleep => self.draw_switch(painter, at, self.settings.sleep),
                     Control::SleepAfter => {
                         let chosen = menu::minutes_name(self.settings.sleep_after());
                         asks::draw_choice(painter, t, at, &chosen);

@@ -262,6 +262,14 @@ impl<W: Window> App<W> {
         Ok(())
     }
 
+    /// Whether the view's page waits to be told about notifications.
+    pub(super) fn asking_to_notify(&self, view: u64) -> bool {
+        matches!(
+            self.more.asks.pages.get(&view),
+            Some(Pending::Form(form)) if matches!(form.purpose, Purpose::Page { kind: wire::ASK_NOTIFY, .. })
+        )
+    }
+
     /// Whether the view's page waits for an answer.
     pub(super) fn asking(&self, view: u64) -> bool {
         self.more.asks.pages.contains_key(&view)
@@ -399,8 +407,12 @@ impl<W: Window> App<W> {
                 ((field.x + field.w - width).max(0), field.y + field.h + 4)
             }
             Purpose::Page {
-                kind: wire::ASK_NOTIFY, ..
-            } => (self.layout.address.x, page.y - 2),
+                kind: wire::ASK_NOTIFY,
+                ..
+            } => {
+                let field = self.layout.address;
+                ((field.x - 3).max(0), field.y + field.h + 2)
+            }
             Purpose::Page { kind, .. } if *kind != wire::ASK_AUTH => ((window_w - width) / 2, page.y - 2),
             _ => ((window_w - width) / 2, page.y + 16),
         };
@@ -474,6 +486,10 @@ impl<W: Window> App<W> {
                     _ => String::new(),
                 };
                 self.engine.answer(view, request, accepted, -1, &answer)?;
+                // Allowed by the button or by Enter. Escape keeps nothing.
+                if kind == wire::ASK_NOTIFY && accepted {
+                    self.notifications_answered(view, true)?;
+                }
             }
             Purpose::Bookmark { url } => {
                 if accepted {
@@ -498,16 +514,21 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         if index + 1 == form.buttons.len() {
-            if let &Purpose::Page { view, kind: wire::ASK_NOTIFY, .. } = &form.purpose {
-                self.notifications_answered(view, true)?;
-            }
             return self.close_box(true);
         }
+        let refused = match form.purpose {
+            Purpose::Page {
+                view,
+                kind: wire::ASK_NOTIFY,
+                ..
+            } => Some(view),
+            _ => None,
+        };
         if let Purpose::Bookmark { url } = &form.purpose {
             let url = url.clone();
             self.more.marks.remove(&url);
         }
-        if let &Purpose::Page { view, kind: wire::ASK_NOTIFY, .. } = &form.purpose {
+        if let Some(view) = refused {
             self.notifications_answered(view, false)?;
         }
         self.close_box(false)
@@ -709,7 +730,13 @@ impl<W: Window> App<W> {
         let cells = (sheet.title.w / gfx::advance(BOLD)) as usize;
         let title = browser_core::text::fit(&form.title, cells);
         painter.text(BOLD, sheet.title.x, sheet.title.y, sheet.title.h, &title, t.text);
-        let bell = matches!(form.purpose, Purpose::Page { kind: wire::ASK_NOTIFY, .. });
+        let bell = matches!(
+            form.purpose,
+            Purpose::Page {
+                kind: wire::ASK_NOTIFY,
+                ..
+            }
+        );
         for (area, line) in sheet.lines.iter().zip(form.lines()) {
             let indent = if bell { 20 } else { 0 };
             if bell {

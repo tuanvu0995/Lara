@@ -50,7 +50,7 @@ pub enum Command {
     /// value[0] = download id.
     Pause,
     Resume,
-    /// The text: lines `host TAB popups TAB autoplay`.
+    /// The text: lines `host TAB popups TAB autoplay TAB notifications`.
     Policy,
     Sleep,
     /// value = width, height.

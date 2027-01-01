@@ -18,7 +18,8 @@ impl<W: Window> App<W> {
         let Some(state) = self.engine.view(view) else {
             return false;
         };
-        let never = host_of(&state.url).is_some_and(|host| self.sites.of(&host, Permission::Awake) == Choice::Allow);
+        let never =
+            host_of(&state.url).is_some_and(|host| self.sites.of(&host, Permission::Awake) == Choice::Allow);
         !(never || state.playing || state.is_loading || state.failure.is_some() || self.asking(view))
             && browser_core::history::is_remembered(&state.url)
     }
@@ -34,7 +35,11 @@ impl<W: Window> App<W> {
             self.sites.set(&host, Permission::Awake, None);
         }
         for word in list.split([' ', ',']).filter(|word| !word.is_empty()) {
-            let address = if word.contains("://") { word.to_owned() } else { format!("https://{word}") };
+            let address = if word.contains("://") {
+                word.to_owned()
+            } else {
+                format!("https://{word}")
+            };
             if let Some(host) = host_of(&address) {
                 self.sites.set(&host, Permission::Awake, Some(Choice::Allow));
             }
@@ -47,7 +52,7 @@ impl<W: Window> App<W> {
         if let Some(tab) = self.tabs.active_mut() {
             tab.seen = Instant::now();
         }
-        if self.settings.awake {
+        if !self.settings.sleep {
             return Ok(());
         }
         let after = self.sleep_after();
@@ -70,7 +75,7 @@ impl<W: Window> App<W> {
 
     /// How long until a tab may be due.
     pub fn sleep_wait(&self) -> Option<Duration> {
-        if self.settings.awake {
+        if !self.settings.sleep {
             return None;
         }
         let after = self.sleep_after();

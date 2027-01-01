@@ -180,6 +180,9 @@ impl<W: Window> App<W> {
         if self.suggestions_open_at(x, y) {
             return 0;
         }
+        if self.site_takes(x, y) {
+            return 0;
+        }
         if self.own_field_at(x, y) {
             return 1;
         }
@@ -367,7 +370,10 @@ impl<W: Window> App<W> {
 
     /// Whether anything of these lies over the page, which then cannot be drawn alone.
     pub(super) fn has_overlay(&self) -> bool {
-        self.box_open() || self.suggestions_open() || self.more.panel.is_some() || self.more.tooltip.shown.is_some()
+        self.box_open()
+            || self.suggestions_open()
+            || self.more.panel.is_some()
+            || self.more.tooltip.shown.is_some()
     }
 
     /// Draws everything of these over the window; the core draws menus and downloads after it.

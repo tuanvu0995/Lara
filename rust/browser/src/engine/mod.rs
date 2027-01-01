@@ -555,7 +555,7 @@ impl Engine {
         self.send(Command::Resume, 0, [id as i32, 0, 0, 0], "")
     }
 
-    /// What hosts may do by themselves: lines `host TAB popups TAB autoplay`.
+    /// What hosts may do by themselves: lines `host TAB popups TAB autoplay TAB notifications`.
     pub fn policy(&mut self, table: &str) -> Result<(), Error> {
         self.send(Command::Policy, 0, [0; 4], table)
     }
@@ -576,7 +576,12 @@ impl Engine {
 
     /// Blocking on or off; `changed`: the rules in `rules` are new.
     pub fn filter(&mut self, on: bool, changed: bool, rules: &str) -> Result<(), Error> {
-        self.send(Command::Filter, 0, [i32::from(on), i32::from(changed), 0, 0], rules)
+        self.send(
+            Command::Filter,
+            0,
+            [i32::from(on), i32::from(changed), 0, 0],
+            rules,
+        )
     }
 
     /// Writes what is at the https address `url` into `path`; `report::FETCHED` says when.

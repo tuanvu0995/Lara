@@ -19,8 +19,8 @@ pub struct Settings {
     pub blank_tab: bool,
     /// Block trackers and ads with the downloaded lists.
     pub block: bool,
-    /// Do not put idle tabs to sleep.
-    pub awake: bool,
+    /// Put idle tabs to sleep.
+    pub sleep: bool,
     /// The minutes a tab is idle before it sleeps; 0 means `SLEEP_USUAL`.
     pub sleep_minutes: u32,
 }
@@ -48,7 +48,7 @@ impl Settings {
                 ("bar", value) => settings.bar = value == "on",
                 ("blank_tab", value) => settings.blank_tab = value == "on",
                 ("block", value) => settings.block = value == "on",
-                ("sleep", value) => settings.awake = value == "off",
+                ("sleep", value) => settings.sleep = value == "on",
                 ("sleep_after", value) => {
                     settings.sleep_minutes = value
                         .parse()
@@ -82,7 +82,7 @@ impl Settings {
             word(self.bar),
             word(self.blank_tab),
             word(self.block),
-            word(!self.awake),
+            word(self.sleep),
             self.sleep_after()
         )
     }
@@ -305,7 +305,6 @@ mod tests {
     use super::{Control, Section, Settings, Shape, panels};
     use crate::layout::Rect;
     use crate::search::Engine;
-    use crate::sites::Permission;
 
     #[test]
     fn reads_what_it_writes_and_survives_the_rest() {
@@ -317,7 +316,7 @@ mod tests {
             bar: true,
             blank_tab: true,
             block: true,
-            awake: true,
+            sleep: true,
             sleep_minutes: 5,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
@@ -332,7 +331,7 @@ mod tests {
                 bar: false,
                 blank_tab: false,
                 block: false,
-                awake: false,
+                sleep: false,
                 sleep_minutes: 0
             }
         );

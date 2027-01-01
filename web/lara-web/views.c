@@ -107,13 +107,16 @@ static void on_page_icons(WebKitWebView *web, GParamSpec *spec, struct view *vie
     lara_send_bytes(LARA_ICON, view->id, LARA_ICON_SIDE, 0, 0, 0, pixels, sizeof pixels, -1);
 }
 
+/* Whether the page now shown may open windows by itself. */
+static void apply_popups(WebKitWebView *web)
+{
+    WebKitSettings *wanted = lara_sites_popups(webkit_web_view_get_uri(web)) ? popup_settings : settings;
+    if (webkit_web_view_get_settings(web) != wanted) webkit_web_view_set_settings(web, wanted);
+}
+
 static void on_load_changed(WebKitWebView *web, WebKitLoadEvent event, struct view *view)
 {
-    if (event == WEBKIT_LOAD_COMMITTED) {
-        /* whether the page now shown may open windows by itself */
-        WebKitSettings *wanted = lara_sites_popups(webkit_web_view_get_uri(web)) ? popup_settings : settings;
-        if (webkit_web_view_get_settings(web) != wanted) webkit_web_view_set_settings(web, wanted);
-    }
+    if (event == WEBKIT_LOAD_COMMITTED) apply_popups(web);
     if (event == WEBKIT_LOAD_STARTED) lara_send(LARA_LOADING, view->id, 1, 0, 0, 0, NULL, -1);
     else if (event == WEBKIT_LOAD_COMMITTED) lara_send(LARA_LOADING, view->id, 2, 0, 0, 0, NULL, -1);
     else if (event == WEBKIT_LOAD_FINISHED) lara_send(LARA_LOADING, view->id, 0, 0, 0, 0, NULL, -1);
@@ -486,6 +489,11 @@ void lara_views_handle(const struct lara_header *h, const char *text)
     }
     if (h->type == LARA_POLICY) {
         lara_sites_policy(text);
+        GHashTableIter pages;
+        struct view *page;
+        g_hash_table_iter_init(&pages, views);
+        while (g_hash_table_iter_next(&pages, NULL, (gpointer *)&page))
+            if (page->web && webkit_web_view_get_uri(page->web)) apply_popups(page->web);
         return;
     }
     if (h->type == LARA_FILTER) {

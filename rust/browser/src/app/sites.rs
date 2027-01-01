@@ -16,9 +16,13 @@ use crate::theme;
 const PANEL_W: i32 = 280;
 const PAD: i32 = 12;
 const ROW_H: i32 = 24;
-const CHOICE_W: i32 = 128;
-/// The width of the mark of a refused permission in the address field.
-pub const REFUSED_W: i32 = 18;
+/// Where the rows begin, under the host and the word on the connection, and the room under them.
+const ROWS_TOP: i32 = 48;
+const ROWS_BOTTOM: i32 = 10;
+/// The widest drop-down of the box; a long name leaves it less.
+const CHOICE_W: i32 = 168;
+/// The width of the mark of a permission in the address field.
+const MARK_W: i32 = 18;
 
 /// A row of a site's box.
 #[derive(Clone, Copy, PartialEq)]
@@ -27,6 +31,9 @@ enum Line {
     Trackers,
     Data,
 }
+
+/// The rows of the box, each with its area and that of the control at its end.
+type Rows = Vec<(Line, Rect, Rect)>;
 
 /// The box of one site.
 pub(super) struct SitePanel {
@@ -47,9 +54,9 @@ impl<W: Window> App<W> {
         self.dirty = true;
         self.shared_changed = true;
         match permission {
-            Permission::Popups | Permission::Autoplay => self.send_policy(),
+            Permission::Popups | Permission::Autoplay | Permission::Notifications => self.send_policy(),
             Permission::Trackers => self.rebuild_rules(),
-            Permission::Notifications | Permission::Awake => Ok(()),
+            Permission::Awake => Ok(()),
         }
     }
 
@@ -57,10 +64,22 @@ impl<W: Window> App<W> {
         let sites = &self.sites;
         let flag = |host: &str, permission| u8::from(sites.of(host, permission) == Choice::Allow);
         let usual = |permission| u8::from(sites.default_of(permission) == Choice::Allow);
-        let mut table = format!("*\t{}\t{}\n", usual(Permission::Popups), usual(Permission::Autoplay));
+        // Notifications have a third state: 0 asks, 1 allows, 2 blocks.
+        let notify = |choice| match choice {
+            Choice::Ask => 0,
+            Choice::Allow => 1,
+            Choice::Block => 2,
+        };
+        let mut table = format!(
+            "*\t{}\t{}\t{}\n",
+            usual(Permission::Popups),
+            usual(Permission::Autoplay),
+            notify(sites.default_of(Permission::Notifications))
+        );
         for host in sites.listed() {
             let (popups, autoplay) = (flag(host, Permission::Popups), flag(host, Permission::Autoplay));
-            table.push_str(&format!("{host}\t{popups}\t{autoplay}\n"));
+            let state = notify(sites.of(host, Permission::Notifications));
+            table.push_str(&format!("{host}\t{popups}\t{autoplay}\t{state}\n"));
         }
         self.engine.policy(&table)
     }
@@ -71,7 +90,8 @@ impl<W: Window> App<W> {
         } else {
             // A choice that is what holds anyway is not kept.
             let usual = self.sites.default_of(permission);
-            self.sites.set(host, permission, (choice != usual).then_some(choice));
+            self.sites
+                .set(host, permission, (choice != usual).then_some(choice));
         }
         self.sites_changed(permission)
     }
@@ -82,32 +102,45 @@ impl<W: Window> App<W> {
         self.sites_changed(Permission::Trackers)
     }
 
-    /// A page asks to post notifications: answered from the choices, else with a box.
-    pub(super) fn ask_notifications(&mut self, view: u64, request: i32, purpose: Purpose) -> Result<Option<Form>, Error> {
+    /// A page asks to post notifications: answered from the choices, else with a box. A private window always
+    /// refuses.
+    pub(super) fn ask_notifications(
+        &mut self,
+        view: u64,
+        request: i32,
+        purpose: Purpose,
+    ) -> Result<Option<Form>, Error> {
         let host = self.engine.view(view).and_then(|view| host_of(&view.url));
-        let choice = host.as_ref().map_or(Choice::Block, |host| self.sites.of(host, Permission::Notifications));
+        let choice = match &host {
+            Some(host) if !self.private => self.sites.of(host, Permission::Notifications),
+            _ => Choice::Block,
+        };
         match (choice, host) {
-            (Choice::Ask, Some(host)) => {
-                Ok(Some(Form::new(purpose, &host, "Show notifications?", &["Block", "Allow"])))
-            }
+            (Choice::Ask, Some(host)) => Ok(Some(Form::new(
+                purpose,
+                &host,
+                "Show notifications?",
+                &["Block", "Allow"],
+            ))),
             (choice, _) => {
                 if choice == Choice::Block {
                     self.more.refused.insert(view);
                 }
-                self.engine.answer(view, request, choice == Choice::Allow, -1, "")?;
+                self.engine
+                    .answer(view, request, choice == Choice::Allow, -1, "")?;
                 Ok(None)
             }
         }
     }
 
-    /// The user answered with a button; a private window keeps no answer.
+    /// The user answered with a button.
     pub(super) fn notifications_answered(&mut self, view: u64, allowed: bool) -> Result<(), Error> {
         if !allowed {
             self.more.refused.insert(view);
         }
         let host = self.engine.view(view).and_then(|view| host_of(&view.url));
         match host {
-            Some(host) if !self.private => {
+            Some(host) => {
                 let choice = if allowed { Choice::Allow } else { Choice::Block };
                 self.choose(&host, Permission::Notifications, choice)
             }
@@ -120,12 +153,16 @@ impl<W: Window> App<W> {
         let Some(host) = self.engine.view(view).and_then(|view| host_of(&view.url)) else {
             return;
         };
-        if self.sites.of(&host, Permission::Notifications) == Choice::Block {
+        if self.private || self.sites.of(&host, Permission::Notifications) != Choice::Allow {
             return;
         }
         let (title, body) = text.split_once('\n').unwrap_or((text, ""));
         let title = if title.is_empty() { &host } else { title };
-        let body = if body.is_empty() { host.clone() } else { format!("{host}: {body}") };
+        let body = if body.is_empty() {
+            host.clone()
+        } else {
+            format!("{host}: {body}")
+        };
         self.window.notify(title, &body);
     }
 
@@ -138,35 +175,51 @@ impl<W: Window> App<W> {
         Rect { w: 24, ..field }
     }
 
-    /// The mark of a refused permission, before the star.
-    pub(super) fn refused_mark(&self) -> Rect {
+    /// Whether the front page waits to be told about notifications.
+    fn asks_to_notify(&self) -> bool {
+        self.view().is_some_and(|view| self.asking_to_notify(view))
+    }
+
+    /// The mark before the star: a page asks to notify, or was refused.
+    pub(super) fn permission_mark(&self) -> Rect {
         let field = self.layout.address;
         let refused = self.view().is_some_and(|view| self.more.refused.contains(&view));
-        if !refused || self.editing.is_some() || field.w == 0 {
+        if !(refused || self.asks_to_notify()) || self.editing.is_some() || field.w == 0 {
             return Rect::default();
         }
         Rect {
-            x: field.x + field.w - crate::chrome::STAR_W - REFUSED_W - 1,
-            w: REFUSED_W,
+            x: field.x + field.w - crate::chrome::STAR_W - MARK_W - 1,
+            w: MARK_W,
             ..field
         }
+    }
+
+    /// Whether the pointer is over the box or over what opens it: it keeps the arrow there.
+    pub(super) fn site_takes(&self, x: i32, y: i32) -> bool {
+        self.panel_parts().is_some_and(|(area, _)| area.contains(x, y))
+            || self.site_mark().contains(x, y)
+            || self.permission_mark().contains(x, y)
     }
 
     fn open_panel(&mut self) {
         let Some(host) = self.front_host() else {
             return;
         };
-        let secure = self.view().and_then(|view| self.engine.view(view)).is_some_and(|view| {
-            address::show(&view.url, view.failure).security == Security::Encrypted
-        });
+        let secure = self
+            .view()
+            .and_then(|view| self.engine.view(view))
+            .is_some_and(|view| address::show(&view.url, view.failure).security == Security::Encrypted);
         self.close_popups();
         self.more.panel = Some(SitePanel { host, secure });
         self.dirty = true;
     }
 
     /// The box's area and its rows, each with the control at its end.
-    fn panel_parts(&self) -> Option<(Rect, Vec<(Line, Rect, Rect)>)> {
-        self.more.panel.as_ref()?;
+    fn panel_parts(&self) -> Option<(Rect, Rows)> {
+        let panel = self.more.panel.as_ref()?;
+        if self.front_host().as_deref() != Some(panel.host.as_str()) {
+            return None;
+        }
         let mut lines: Vec<Line> = Permission::SHOWN.into_iter().map(Line::Choose).collect();
         if self.settings.block {
             lines.push(Line::Trackers);
@@ -174,10 +227,10 @@ impl<W: Window> App<W> {
         lines.push(Line::Data);
         let field = self.layout.address;
         let area = Rect {
-            x: field.x,
-            y: field.y + field.h + 4,
+            x: (field.x - 7).max(0),
+            y: field.y + field.h + 2,
             w: PANEL_W,
-            h: 52 + lines.len() as i32 * ROW_H + 6,
+            h: ROWS_TOP + lines.len() as i32 * ROW_H + ROWS_BOTTOM,
         };
         let rows = lines
             .into_iter()
@@ -185,12 +238,14 @@ impl<W: Window> App<W> {
             .map(|(index, line)| {
                 let row = Rect {
                     x: area.x + PAD,
-                    y: area.y + 52 + index as i32 * ROW_H,
+                    y: area.y + ROWS_TOP + index as i32 * ROW_H,
                     w: area.w - 2 * PAD,
                     h: ROW_H,
                 };
                 let width = match line {
-                    Line::Choose(_) => CHOICE_W,
+                    Line::Choose(permission) => {
+                        CHOICE_W.min(row.w - permission.name().len() as i32 * gfx::advance(BODY))
+                    }
                     Line::Trackers => 30,
                     Line::Data => 58,
                 };
@@ -241,6 +296,11 @@ impl<W: Window> App<W> {
 
     /// Input for the site's box, and the clicks that open it.
     pub(super) fn site_event(&mut self, event: &Event) -> Result<bool, Error> {
+        // Another tab or page came to the front: its box is gone.
+        if self.more.panel.is_some() && self.panel_parts().is_none() {
+            self.more.panel = None;
+            self.dirty = true;
+        }
         if self.more.panel.is_none() {
             let Event::PointerButton {
                 x,
@@ -252,7 +312,7 @@ impl<W: Window> App<W> {
             else {
                 return Ok(false);
             };
-            if self.site_mark().contains(x, y) || self.refused_mark().contains(x, y) {
+            if self.site_mark().contains(x, y) || self.permission_mark().contains(x, y) {
                 self.open_panel();
                 return Ok(true);
             }
@@ -260,16 +320,29 @@ impl<W: Window> App<W> {
         }
         match *event {
             Event::Key {
-                key, pressed: true, ..
+                key,
+                pressed,
+                modifiers,
+                ..
             } => {
-                if key == Key::Escape {
+                // The browser's own keys close the box and do what they always do.
+                if modifiers.ctrl {
+                    self.more.panel = None;
+                    self.dirty = true;
+                    return Ok(false);
+                }
+                if pressed && key == Key::Escape {
                     self.more.panel = None;
                     self.dirty = true;
                 }
                 Ok(true)
             }
             Event::PointerButton {
-                x, y, button, pressed, ..
+                x,
+                y,
+                button,
+                pressed,
+                ..
             } => {
                 if pressed && button == Button::Left {
                     self.panel_press(x, y)?;
@@ -286,9 +359,13 @@ impl<W: Window> App<W> {
     }
 
     pub(super) fn draw_site_marks(&self, painter: &mut Painter<'_>) {
-        let mark = self.refused_mark();
+        let mark = self.permission_mark();
         if mark.w > 0 {
-            painter.icon("belloff", mark, self.theme.dim);
+            if self.asks_to_notify() {
+                painter.icon("bell", mark, theme::PINK);
+            } else {
+                painter.icon("belloff", mark, self.theme.dim);
+            }
         }
     }
 
@@ -306,7 +383,7 @@ impl<W: Window> App<W> {
         } else {
             "Connection is not secure"
         };
-        painter.text(SMALL, area.x + PAD, area.y + 28, 18, secure, t.dim);
+        painter.text(SMALL, area.x + PAD, area.y + 30, 18, secure, t.dim);
         for (line, row, end) in rows {
             let name = match line {
                 Line::Choose(permission) => permission.name(),
