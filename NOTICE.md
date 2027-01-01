@@ -27,6 +27,9 @@ The packages built for MeoOS carry these notices: WebKit's `debian/copyright` in
 `share/doc/wpewebkit/copyright`, Mesa's licences in `share/doc/mesa/copyright`, and each Debian package's
 `copyright` file in the engine tree.
 
+EasyList and EasyPrivacy (<https://easylist.to>, GPL-3.0-or-later or CC BY-SA 3.0 or later) are not in this
+repository or in any package: Lara downloads them to the user's machine when the user turns blocking on.
+
 Because the window links MeoOS's drawing library, a built `lara` program as a whole is under the terms of the
 AGPL 3.0 or later; Lara's sources stay under the LGPL.
 

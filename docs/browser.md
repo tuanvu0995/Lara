@@ -72,7 +72,7 @@ neither side waits for the other.
 | `POLICY` | per host: may it open windows and play sound by itself, and may it post notifications |
 | `CLEAR_SITE` | forget one host's cookies and site data |
 | `SLEEP`, `WAKE` | give up a tab's page, load it again (sleeping tabs, off by default, not finished) |
-| `FILTER`, `FETCH` | the block rules, and fetching a block list (tracker blocking, off by default, not finished) |
+| `FILTER`, `FETCH` | the block rules, and fetching a block list ([tracker blocking](#blocking-trackers-and-ads), off by default) |
 
 | `lara-web` sends | Meaning |
 |---|---|
@@ -538,9 +538,37 @@ Escape, a notification on the screen, the kept choice after a restart, the site'
 pop-ups and autoplay blocked and allowed, refusal in a private window, Settings > Sites and `Reset`, light and dark.
 Not checked: a notification from a service worker or a background tab, x86-64, the PC.
 
-Also in the code but **not finished or tested**, and off by default: blocking trackers and ads with EasyList and
-EasyPrivacy, downloaded when switched on (Settings > Privacy), and putting idle tabs to sleep (Settings >
+Also in the code but **not finished or tested**, and off by default: putting idle tabs to sleep (Settings >
 Performance).
+
+## Blocking trackers and ads
+
+Off until the user turns on Settings > Privacy > "Block trackers and ads". No list is in the repository or in a
+package.
+
+- **The lists.** Turning it on downloads EasyList and EasyPrivacy (<https://easylist.to>; GPL-3.0-or-later or
+  CC BY-SA 3.0 or later) into `filters/` beside the settings. A list older than 4 days is fetched again at the next
+  start, not while Lara runs. A download that does not begin with `[Adblock` (a sign-in page of a network) is not
+  kept. While a fetch is out the row says "downloading...", after a failed one "download failed": the lists already
+  there stay in use, and turning the switch off and on, or starting Lara again, tries again.
+- **What is blocked.** Only rules that name a whole domain (`||domain^`, alone or with `$third-party` and kinds of
+  resource such as `script`), and only what a page of another site loads. Rules with a path, element hiding and
+  rules limited to certain pages are not used, so some trackers and most ad boxes stay.
+- **Compiling.** `lara` writes the rules (`rules.json`, about 14 MB for some 100 000 rules) and WebKit compiles
+  them to `<cache>/filters` (about 39 MB), which is loaded at later starts. WebKit writes temporary files while it
+  compiles and the sandbox keeps an app out of `/tmp`, so `lara-web` gets `TMPDIR` in the app's own folder.
+- **One site.** The box of the lock has "Block trackers" while blocking is on; off leaves that host and the ones
+  below it alone. The rules are compiled again, and the page shows it after a reload.
+- **Turning it off** takes the rules out of the engine; the downloaded files stay.
+
+The drawings show a shield with a count of blocked requests in the address field. WebKit does not tell which
+requests its rules blocked, so there is none.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`): off at first; turning it on with the real lists; three third
+party tracker scripts blocked and one other script loaded, also right after a restart; one site off and on; turning
+it off; turning it on without a network and again with one. Enabling, download included, took about 4 s. A page of
+120 small pictures loaded in the same time with and without it (about 2.5 to 3 s), and the system's used memory
+differed by about 10 MB. Not checked: refreshing an old list, a sign-in page in place of a list, x86-64, the PC.
 
 ## History, bookmarks and suggestions
 
@@ -720,6 +748,7 @@ Anything else is dropped without a message.
 | General > Search | Search suggestions | off at first, see above |
 | General > Start | On start | "New tab" (default) or "Last tabs": the open addresses are kept and opened at the next start without addresses |
 | Privacy > Data | History, cookies and cache | `Clear...`, after a question |
+| Privacy > Protection | Block trackers and ads | switch, off at first ([blocking](#blocking-trackers-and-ads)) |
 | Sites > Permissions | Notifications, Pop-ups, Autoplay sound | for all sites ([above](#what-sites-may-do)) |
 | Sites > Allowed or blocked | one row per host | `Reset` |
 | Performance > Graphics | Use graphics card | only in a `GPU=1` build; from the next start |
@@ -898,7 +927,7 @@ platform.
 
 - Anything on x86-64 or on the PC: the pages, windows, tabs, downloads and site permissions of 2027-01-01 were
   tested in ARM64 QEMU only.
-- Passwords, camera, microphone and location, blocking, sleeping tabs, reading view, printing: later phases.
+- Passwords, camera, microphone and location, sleeping tabs, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.
