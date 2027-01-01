@@ -4,17 +4,18 @@ use browser_core::address::{self, Failure, Security};
 use browser_core::layout::{Layout, Rect, Target};
 use browser_core::line_edit::LineEdit;
 use browser_core::load_error::{self, Reason};
-use browser_core::settings::{Panel, Settings};
 use browser_core::text::fit;
 
 use crate::gfx::{self, BODY, BOLD, Painter, SMALL};
+use crate::glyphs;
 use crate::theme::{self, Theme};
 
 /// What one tab shows in the strip.
 pub struct TabLabel<'a> {
     pub title: &'a str,
     pub loading: bool,
-    pub settings: bool,
+    /// The system icon of a page of the browser itself.
+    pub own: Option<&'static str>,
 }
 
 /// What covers the page area.
@@ -24,8 +25,10 @@ pub enum PageCover {
     None,
     /// A tab with nothing loaded.
     Empty,
-    /// The Settings tab.
-    Settings,
+    /// A page of the browser itself, which the app draws (`app/own_pages.rs`).
+    Own,
+    /// A new tab's sites and closed tabs, which the app draws (`app/newtab.rs`).
+    NewTab,
     /// There is no engine to load the address with.
     NoEngine,
     /// The page's process ended.
@@ -52,15 +55,94 @@ pub struct Chrome<'a> {
     pub editing: Option<&'a LineEdit>,
     /// The typed text was not an address.
     pub invalid_address: bool,
-    /// The menu of the toolbar's button, or the downloads list, is open.
+    /// The menu of the toolbar's button is open.
     pub menu_open: bool,
+    /// The downloads list is open.
+    pub downloads_open: bool,
     /// How far the running downloads are, in percent.
     pub downloading: Option<i32>,
-    pub settings: Settings,
+    /// The star at the end of the address field; empty where there is none.
+    pub star: Rect,
+    pub starred: bool,
 }
+
+/// The width of the mark of a private window.
+pub const BADGE_W: i32 = 84;
+/// The height of the bookmarks bar, its line included.
+pub const BOOKMARKS_H: i32 = 26;
+
+/// The width of the star's part of the address field.
+pub const STAR_W: i32 = 20;
 
 /// The message under a field that does not hold an address.
 const INVALID_ADDRESS: &str = "Not an address";
+
+/// What lies over a page that is shown: the progress line, the link under the pointer, the note on a wrong
+/// address. All of it is opaque, so it can be drawn again over a part of the page that was drawn anew.
+pub fn draw_page_notes(
+    painter: &mut Painter<'_>,
+    t: &Theme,
+    layout: &Layout,
+    progress_percent: i32,
+    link: Option<&str>,
+    invalid_address: bool,
+) {
+    let page = layout.page;
+    if progress_percent > 0 {
+        let width = page.w * progress_percent.min(100) / 100;
+        painter.fill(
+            Rect {
+                w: width,
+                h: theme::TAB_MARK,
+                ..page
+            },
+            t.text_pink,
+        );
+    }
+    if let Some(link) = link {
+        let shown = address::without_scheme(link);
+        let advance = gfx::advance(SMALL);
+        let cells = ((page.w / 2) / advance) as usize;
+        let text = fit(shown, cells);
+        let width = text.chars().count() as i32 * advance + 2 * theme::SP4;
+        let area = Rect {
+            x: 0,
+            y: page.y + page.h - theme::STATUS_H,
+            w: width,
+            h: theme::STATUS_H,
+        };
+        painter.fill(area, t.surface);
+        painter.fill(Rect { h: 1, ..area }, t.line);
+        painter.fill(
+            Rect {
+                x: area.w - 1,
+                w: 1,
+                ..area
+            },
+            t.line,
+        );
+        painter.text(SMALL, theme::SP4, area.y, area.h, &text, t.dim);
+    }
+    if invalid_address {
+        let field = layout.address;
+        let width = INVALID_ADDRESS.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP4;
+        let area = Rect {
+            x: field.x,
+            y: page.y,
+            w: width,
+            h: theme::STATUS_H,
+        };
+        painter.boxed(area, 0, t.bg, t.line);
+        painter.text(
+            SMALL,
+            area.x + theme::SP4,
+            area.y,
+            area.h,
+            INVALID_ADDRESS,
+            t.text_red,
+        );
+    }
+}
 
 impl Chrome<'_> {
     /// The tab strip and the toolbar.
@@ -118,10 +200,10 @@ impl Chrome<'_> {
                 w: 10,
                 ..whole
             };
-            let mark = match (label.settings, label.loading) {
-                (true, _) => "quick",
-                (false, true) => "clock",
-                (false, false) => "globe",
+            let mark = match (label.own, label.loading) {
+                (Some(icon), _) => icon,
+                (None, true) => "clock",
+                (None, false) => "globe",
             };
             painter.icon(mark, icon, color);
             let text_x = icon.x + icon.w + theme::SP3;
@@ -177,6 +259,8 @@ impl Chrome<'_> {
         self.button(painter, self.layout.reload, reload, Target::Reload, true);
         self.draw_address(painter);
         self.draw_menu_button(painter);
+        self.draw_downloads_button(painter);
+        self.draw_badge(painter);
     }
 
     /// The menu button: filled while what it opens is open, and otherwise with a line that shows how far the
@@ -185,10 +269,32 @@ impl Chrome<'_> {
         let (t, area) = (self.theme, self.layout.menu);
         if self.menu_open {
             painter.boxed(area, theme::RADIUS, theme::PINK, theme::PINK);
-            painter.icon("quick", area, t.on_accent);
+            glyphs::draw(painter, &glyphs::DOTS, area, t.on_accent);
             return;
         }
-        self.button(painter, area, "quick", Target::Menu, true);
+        let fill = if self.hover == Target::Menu {
+            t.hover
+        } else {
+            t.surface
+        };
+        painter.boxed(area, theme::RADIUS, fill, t.line);
+        glyphs::draw(painter, &glyphs::DOTS, area, t.text);
+    }
+
+    /// The downloads button, with a line that shows how far the running ones are.
+    fn draw_downloads_button(&self, painter: &mut Painter<'_>) {
+        let (t, area) = (self.theme, self.layout.downloads);
+        if area.w == 0 {
+            return;
+        }
+        if self.downloads_open {
+            painter.boxed(area, theme::RADIUS, theme::PINK, theme::PINK);
+            glyphs::draw(painter, &glyphs::DOWNLOAD, area, t.on_accent);
+            return;
+        }
+        let fill = if self.hover == Target::Downloads { t.hover } else { t.surface };
+        painter.boxed(area, theme::RADIUS, fill, t.line);
+        glyphs::draw(painter, &glyphs::DOWNLOAD, area, t.text);
         if let Some(percent) = self.downloading {
             let track = Rect {
                 x: area.x + 3,
@@ -205,7 +311,30 @@ impl Chrome<'_> {
         }
     }
 
-    pub(crate) fn button(&self, painter: &mut Painter<'_>, area: Rect, icon: &str, target: Target, enabled: bool) {
+    fn draw_badge(&self, painter: &mut Painter<'_>) {
+        let (t, area) = (self.theme, self.layout.badge);
+        if area.w == 0 {
+            return;
+        }
+        painter.boxed(area, theme::RADIUS, t.text, t.text);
+        let mask = Rect {
+            x: area.x + theme::SP4,
+            w: 10,
+            ..area
+        };
+        glyphs::draw(painter, &glyphs::MASK, mask, t.bg);
+        let text_x = mask.x + mask.w + theme::SP3;
+        painter.text(SMALL, text_x, area.y, area.h, "Private", t.bg);
+    }
+
+    pub(crate) fn button(
+        &self,
+        painter: &mut Painter<'_>,
+        area: Rect,
+        icon: &str,
+        target: Target,
+        enabled: bool,
+    ) {
         let t = self.theme;
         let (fill, border, color) = match (enabled, self.hover == target) {
             (false, _) => (t.button_disabled, t.button_disabled_line, t.on_button_disabled),
@@ -218,6 +347,9 @@ impl Chrome<'_> {
 
     fn draw_address(&self, painter: &mut Painter<'_>) {
         let (t, field) = (self.theme, self.layout.address);
+        if field.w == 0 {
+            return;
+        }
         let border = match (self.invalid_address, self.editing) {
             (true, _) => t.text_red,
             (false, Some(_)) => t.text_pink,
@@ -227,19 +359,23 @@ impl Chrome<'_> {
         if self.editing.is_some() {
             painter.ring(field, theme::RADIUS, theme::FOCUS_RING, border);
         }
-        let inner = address_text_area(field);
+        let mut inner = address_text_area(field);
+        inner.w -= self.star.w;
         let mut x = inner.x;
         let right = inner.x + inner.w;
         painter.clip(inner);
         let advance = gfx::advance(SMALL);
-        let settings = self.tabs.get(self.active).is_some_and(|tab| tab.settings);
+        const PLACEHOLDER: &str = "Search or type an address";
+        let magnifier = Rect { x, w: 10, ..field };
         match self.editing {
             Some(line) => {
+                glyphs::draw(painter, &glyphs::SEARCH, magnifier, t.dim);
+                x += magnifier.w + theme::SP3;
                 let cells = ((right - x).max(0) / advance) as usize;
                 let first = line.scroll(cells);
                 let caret_y = field.y + (field.h - theme::CARET_H) / 2;
                 if line.is_empty() {
-                    painter.text(SMALL, x, field.y, field.h, "Address", t.dim);
+                    painter.text(SMALL, x, field.y, field.h, PLACEHOLDER, t.dim);
                 } else if line.all_selected() {
                     let shown = line.len().min(cells) as i32;
                     let selection = Rect {
@@ -266,8 +402,11 @@ impl Chrome<'_> {
                     );
                 }
             }
-            None if settings => {
-                painter.text(SMALL, x, field.y, field.h, "Settings", t.text);
+            None if address::opened_name(self.url).is_some() => {
+                let name = address::opened_name(self.url).unwrap_or_default();
+                let mark = Rect { x, w: 10, ..field };
+                painter.icon("files", mark, t.dim);
+                painter.text(SMALL, x + mark.w + theme::SP3, field.y, field.h, &name, t.text);
             }
             None if !self.url.is_empty() => {
                 let shown = address::show(self.url, self.failure);
@@ -277,18 +416,24 @@ impl Chrome<'_> {
                         painter.icon("lock", mark, t.dim);
                         x += mark.w + theme::SP3;
                     }
-                    Security::Plain => x += not_secure(painter, field, x, t.text_yellow),
-                    Security::BadCertificate => x += not_secure(painter, field, x, t.text_red),
+                    Security::Plain => x += not_secure(painter, field, x, "info", t.dim),
+                    Security::BadCertificate => x += not_secure(painter, field, x, "warn", t.text_red),
                     Security::None => {}
                 }
                 x += painter.text(SMALL, x, field.y, field.h, shown.host, t.text);
                 painter.text(SMALL, x, field.y, field.h, shown.rest, t.dim);
             }
             None => {
-                painter.text(SMALL, x, field.y, field.h, "Address", t.dim);
+                glyphs::draw(painter, &glyphs::SEARCH, magnifier, t.dim);
+                x += magnifier.w + theme::SP3;
+                painter.text(SMALL, x, field.y, field.h, PLACEHOLDER, t.dim);
             }
         }
         painter.unclip();
+        if self.star.w > 0 {
+            let color = if self.starred { t.text_pink } else { t.dim };
+            glyphs::draw(painter, &glyphs::STAR, self.star, color);
+        }
     }
 
     /// What is drawn over the page area after the page: its replacement, the progress line, the address
@@ -307,7 +452,7 @@ impl Chrome<'_> {
                 painter.fill(page, t.bg);
                 painter.large_icon("logo", page, t.line);
             }
-            PageCover::Settings => self.draw_settings(painter),
+            PageCover::Own | PageCover::NewTab => painter.fill(page, t.bg),
             PageCover::NoEngine => {
                 self.draw_message(painter, "No web engine yet", "Pages cannot be shown", cover)
             }
@@ -323,115 +468,14 @@ impl Chrome<'_> {
                 self.draw_message(painter, "Connection not private", &text, cover);
             }
         }
-        if progress_percent > 0 {
-            let width = page.w * progress_percent.min(100) / 100;
-            painter.fill(
-                Rect {
-                    w: width,
-                    h: theme::TAB_MARK,
-                    ..page
-                },
-                t.text_pink,
-            );
-        }
-        if let Some(link) = link {
-            let shown = address::without_scheme(link);
-            let advance = gfx::advance(SMALL);
-            let cells = ((page.w / 2) / advance) as usize;
-            let text = fit(shown, cells);
-            let width = text.chars().count() as i32 * advance + 2 * theme::SP4;
-            let area = Rect {
-                x: 0,
-                y: page.y + page.h - theme::STATUS_H,
-                w: width,
-                h: theme::STATUS_H,
-            };
-            painter.fill(area, t.surface);
-            painter.fill(Rect { h: 1, ..area }, t.line);
-            painter.fill(
-                Rect {
-                    x: area.w - 1,
-                    w: 1,
-                    ..area
-                },
-                t.line,
-            );
-            painter.text(SMALL, theme::SP4, area.y, area.h, &text, t.dim);
-        }
-        if self.invalid_address {
-            let field = self.layout.address;
-            let width = INVALID_ADDRESS.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP4;
-            let area = Rect {
-                x: field.x,
-                y: page.y,
-                w: width,
-                h: theme::STATUS_H,
-            };
-            painter.boxed(area, 0, t.bg, t.line);
-            painter.text(
-                SMALL,
-                area.x + theme::SP4,
-                area.y,
-                area.h,
-                INVALID_ADDRESS,
-                t.text_red,
-            );
-        }
-    }
-
-    /// The Settings tab: one panel of two rows.
-    fn draw_settings(&self, painter: &mut Painter<'_>) {
-        let (t, page) = (self.theme, self.layout.page);
-        let panel = Panel::new(page);
-        painter.fill(page, t.bg);
-        painter.ring(panel.frame, 0, theme::METRICS.border, t.line);
-        let name = "General";
-        let width = name.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP2;
-        let legend = Rect {
-            w: width,
-            ..panel.legend
-        };
-        painter.fill(legend, t.bg);
-        painter.text(
-            SMALL,
-            legend.x + theme::SP2,
-            legend.y,
-            legend.h,
-            name,
-            t.text_teal,
+        draw_page_notes(
+            painter,
+            t,
+            self.layout,
+            progress_percent,
+            link,
+            self.invalid_address,
         );
-        let row = panel.search_row;
-        painter.text(BODY, row.x, row.y, row.h, "Search engine", t.text);
-        let choice = panel.search;
-        painter.boxed(choice, theme::RADIUS, t.surface, t.line);
-        let inner = address_text_area(choice);
-        let engine = self.settings.search.name();
-        painter.text(SMALL, inner.x, inner.y, inner.h, engine, t.text);
-        let arrow = inner.x + inner.w - gfx::advance(SMALL);
-        painter.text(SMALL, arrow, inner.y, inner.h, "v", t.dim);
-        let row = panel.reopen_row;
-        painter.text(BODY, row.x, row.y, row.h, "Reopen tabs at start", t.text);
-        let switch = panel.reopen;
-        let on = self.settings.reopen;
-        let (fill, border) = if on {
-            (theme::PINK, theme::PINK)
-        } else {
-            (t.surface, t.line)
-        };
-        painter.boxed(switch, switch.h / 2, fill, border);
-        let size = switch.h - 2 * theme::METRICS.border;
-        let knob = Rect {
-            x: if on {
-                switch.x + switch.w - theme::METRICS.border - size
-            } else {
-                switch.x + theme::METRICS.border
-            },
-            y: switch.y + theme::METRICS.border,
-            w: size,
-            h: size,
-        };
-        let color = if on { t.on_accent } else { t.dim };
-        painter.boxed(knob, size / 2, color, color);
     }
 
     fn host(&self) -> &str {
@@ -481,10 +525,10 @@ pub fn address_text_area(field: Rect) -> Rect {
     }
 }
 
-/// The warning mark of a connection that is not secure. Returns the width it takes, gap included.
-fn not_secure(painter: &mut Painter<'_>, field: Rect, x: i32, color: u32) -> i32 {
+/// The mark of a connection that is not secure. Returns the width it takes, gap included.
+fn not_secure(painter: &mut Painter<'_>, field: Rect, x: i32, icon: &str, color: u32) -> i32 {
     let mark = Rect { x, w: 10, ..field };
-    painter.icon("warn", mark, color);
+    painter.icon(icon, mark, color);
     let text_x = mark.x + mark.w + theme::SP2;
     text_x - x + painter.text(SMALL, text_x, field.y, field.h, "Not secure", color) + theme::SP3
 }

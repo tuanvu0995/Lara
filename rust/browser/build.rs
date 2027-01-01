@@ -7,6 +7,8 @@ use std::process::Command;
 /// The root of MeoOS, which carries Lara at lara/, seen from this crate.
 const ROOT: &str = "../../..";
 const DRAWING: [&str; 3] = ["gui/gfx.c", "gui/gfx_fontdata.c", "gui/icons12.c"];
+/// What the library wants beside them, our own.
+const TABLES: &str = "src/scaled_fonts.c";
 
 fn run(command: &mut Command) {
     let status = command
@@ -39,10 +41,11 @@ fn main() {
     };
     let objects: Vec<String> = DRAWING
         .iter()
-        .map(|source| {
-            let path = format!("{ROOT}/{source}");
+        .map(|source| format!("{ROOT}/{source}"))
+        .chain([TABLES.to_owned()])
+        .map(|path| {
             println!("cargo:rerun-if-changed={path}");
-            let name = source.rsplit('/').next().expect("a file name");
+            let name = path.rsplit('/').next().expect("a file name");
             let object = format!("{output}/{name}.o");
             run(Command::new(&compiler)
                 .args([

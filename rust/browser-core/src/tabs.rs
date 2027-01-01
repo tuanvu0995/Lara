@@ -54,6 +54,13 @@ impl<T> Tabs<T> {
         self.active = self.items.len() - 1;
     }
 
+    /// Adds a tab at `index` (at the end when past it) and shows it.
+    pub fn insert(&mut self, index: usize, tab: T) {
+        let index = index.min(self.items.len());
+        self.items.insert(index, tab);
+        self.active = index;
+    }
+
     /// Shows the tab at `index`; an index out of range changes nothing.
     pub fn activate(&mut self, index: usize) {
         if index < self.items.len() {
@@ -114,11 +121,20 @@ mod tests {
         let mut t = tabs(4);
         t.activate(1);
         t.move_tab(1, 3);
-        assert_eq!((t.iter().copied().collect::<Vec<_>>(), t.active_index()), (vec![0, 2, 3, 1], 3));
+        assert_eq!(
+            (t.iter().copied().collect::<Vec<_>>(), t.active_index()),
+            (vec![0, 2, 3, 1], 3)
+        );
         t.move_tab(0, 2);
-        assert_eq!((t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()), (vec![2, 3, 0, 1], 1));
+        assert_eq!(
+            (t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()),
+            (vec![2, 3, 0, 1], 1)
+        );
         t.move_tab(3, 0);
-        assert_eq!((t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()), (vec![1, 2, 3, 0], 1));
+        assert_eq!(
+            (t.iter().copied().collect::<Vec<_>>(), *t.active().unwrap()),
+            (vec![1, 2, 3, 0], 1)
+        );
         t.activate(2);
         t.move_tab(0, 3);
         assert_eq!(*t.active().unwrap(), 3);

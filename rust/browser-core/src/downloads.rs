@@ -10,6 +10,8 @@ pub enum Status {
     /// Stopped by the user: it leaves the list.
     Stopped,
     Failed,
+    /// Kept to be resumed.
+    Paused,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +24,8 @@ pub struct Job {
     pub bytes_per_second: Option<u64>,
     pub error: Option<String>,
     pub can_retry: bool,
+    /// The address it comes from.
+    pub source: String,
 }
 
 /// What the button of a job's row does.
@@ -31,12 +35,15 @@ pub enum Action {
     Retry,
     /// Shows the file in the system's file manager.
     Show,
+    /// Goes on with a paused one.
+    Resume,
 }
 
 impl Job {
     pub fn action(&self) -> Option<Action> {
         match self.status {
             Status::Running => Some(Action::Stop),
+            Status::Paused => Some(Action::Resume),
             Status::Failed if self.can_retry => Some(Action::Retry),
             Status::Done if !self.name.is_empty() => Some(Action::Show),
             _ => None,
@@ -64,6 +71,7 @@ impl Job {
             }
             Status::Done => ("Done".to_owned(), size(self.received)),
             Status::Stopped => ("Stopped".to_owned(), of_total()),
+            Status::Paused => ("Paused".to_owned(), of_total()),
             Status::Failed => {
                 // The engine's words begin with what the red line already says.
                 let error = self.error.as_deref().unwrap_or("Failed");
@@ -136,6 +144,16 @@ impl Jobs {
             }
             None => self.0.insert(0, job),
         }
+    }
+
+    /// Forgets those that are over.
+    pub fn clear_finished(&mut self) {
+        self.0
+            .retain(|job| matches!(job.status, Status::Running | Status::Paused));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     pub fn remove(&mut self, id: u64) {
@@ -266,6 +284,7 @@ mod tests {
             bytes_per_second: Some(18_000_000),
             error: None,
             can_retry: true,
+            source: String::new(),
         }
     }
 

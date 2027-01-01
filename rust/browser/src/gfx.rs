@@ -21,7 +21,8 @@ pub enum Font {
     SemiBold = 4,
 }
 
-/// `struct gfx_surface`.
+/// `struct gfx_surface`. `scale`, the interface size in percent, is there since MeoOS has sizes; before, its place was
+/// the end padding of the same 40 bytes. `gfx_surface_init` sets it to 100 %.
 #[repr(C)]
 struct Surface {
     px: *mut u32,
@@ -32,7 +33,10 @@ struct Surface {
     cy0: c_int,
     cx1: c_int,
     cy1: c_int,
+    scale: c_int,
 }
+
+const _: () = assert!(std::mem::offset_of!(Surface, scale) == 36 && size_of::<Surface>() == 40);
 
 unsafe extern "C" {
     fn gfx_surface_init(s: *mut Surface, px: *mut u32, w: c_int, h: c_int, stride: c_int);
@@ -90,6 +94,7 @@ impl<'a> Painter<'a> {
             cy0: 0,
             cx1: 0,
             cy1: 0,
+            scale: 0,
         };
         // SAFETY: The buffer holds width x height pixels (checked above) and outlives the painter.
         unsafe { gfx_surface_init(&mut surface, pixels.as_mut_ptr(), width, height, width) };

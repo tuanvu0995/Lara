@@ -1,0 +1,289 @@
+--- a/src/gallium/drivers/softpipe/sp_quad_fs.c
++++ b/src/gallium/drivers/softpipe/sp_quad_fs.c
+@@ -45,6 +45,210 @@
+ #include "sp_state.h"
+ #include "sp_quad.h"
+ #include "sp_quad_pipe.h"
++#include "sp_tex_sample.h"
++#include "sp_tex_tile_cache.h"
++#include "sp_tile_cache.h"
++#include "util/format/u_format.h"
++
++
++/*
++ * Shaders that only copy a texel, "TEX OUT[0], IN[0].xy, SAMP[n], 2D", draw most pixels of a composited page.
++ * They are drawn here without the interpreter, with the arithmetic of the general path, so the pixels are the same.
++ */
++static inline int
++copy_texcoord(float s, unsigned size)      /* wrap_nearest_clamp_to_edge() */
++{
++   s *= size;
++   if (!(s >= 0.5F))
++      return 0;
++   if (s > (float)size - 0.5F)
++      return size - 1;
++   return util_ifloor(s);
++}
++
++/* One row of texels, one for each pixel */
++static inline void
++copy_row(float (*restrict to)[4], const float (*restrict from)[4], unsigned n, bool over, bool opaque)
++{
++   if (!over) {
++      memcpy(to, from, n * sizeof(*to));
++   } else {
++      for (unsigned i = 0; i < n; i++) {
++         float c[4];
++         for (int k = 0; k < 4; k++)
++            c[k] = CLAMP(from[i][k], 0.0F, 1.0F);
++         const float rest = 1.0F - c[3];
++         for (int k = 0; k < 4; k++) {
++            const float keep = to[i][k] * rest;
++            const float sum = c[k] + keep;
++            to[i][k] = CLAMP(sum, 0.0F, 1.0F);
++         }
++      }
++   }
++   if (opaque) {
++      for (unsigned i = 0; i < n; i++)
++         to[i][3] = 1.0F;
++   }
++}
++
++/*
++ * The first texel of a run of n pixels that reads n neighbouring texels, or -1. The step must be one texel and the
++ * ends must lie well inside their texels, so that rounding cannot move any pixel of the run to another texel.
++ */
++static inline int
++copy_run(float s, float step, unsigned n, unsigned size)
++{
++   const float first = s * size, last = (s + step * (n - 1)) * size;
++   if (size > 16384 || !(first >= 0.0F) || !(last < (float)size))
++      return -1;
++   const int a = util_ifloor(first), b = util_ifloor(last);
++   const float fa = first - a, fb = last - b;
++   if (b - a != (int)n - 1 || fa < 0.25F || fa > 0.75F || fb < 0.25F || fb > 0.75F)
++      return -1;
++   return a;
++}
++
++static bool
++copy_quads(struct softpipe_context *sp, struct quad_header *quads[], unsigned nr)
++{
++   const int unit = sp->fs_variant->copy_sampler;
++   const struct pipe_blend_state *blend = sp->blend;
++   const struct pipe_depth_stencil_alpha_state *dsa = sp->depth_stencil;
++
++   if (unit < 0 || dsa->depth_enabled || dsa->stencil[0].enabled || dsa->depth_bounds_test || dsa->alpha_enabled ||
++       sp->active_query_count || sp->active_statistics_queries || sp->rasterizer->clamp_fragment_color ||
++       sp->framebuffer.nr_cbufs != 1 || !sp->framebuffer.cbufs[0].texture ||
++       blend->logicop_enable || blend->rt[0].colormask != 0xf)
++      return false;
++
++   const bool over = blend->rt[0].blend_enable;
++   if (over && (blend->rt[0].rgb_func != PIPE_BLEND_ADD || blend->rt[0].alpha_func != PIPE_BLEND_ADD ||
++                blend->rt[0].rgb_src_factor != PIPE_BLENDFACTOR_ONE ||
++                blend->rt[0].alpha_src_factor != PIPE_BLENDFACTOR_ONE ||
++                blend->rt[0].rgb_dst_factor != PIPE_BLENDFACTOR_INV_SRC_ALPHA ||
++                blend->rt[0].alpha_dst_factor != PIPE_BLENDFACTOR_INV_SRC_ALPHA))
++      return false;
++
++   const enum pipe_format format = sp->framebuffer.cbufs[0].format;
++   if (!util_format_is_unorm(format) || util_format_is_luminance(format) || util_format_is_luminance_alpha(format) ||
++       util_format_is_intensity(format) || util_format_is_alpha(format))
++      return false;
++   const bool opaque = !util_format_has_alpha(format);
++
++   const struct sp_tgsi_sampler *samp = sp->tgsi.sampler[MESA_SHADER_FRAGMENT];
++   const struct sp_sampler *ss = samp->sp_sampler[unit];
++   const struct sp_sampler_view *view = &samp->sp_sview[unit];
++   if (!ss || !view->base.texture || !view->cache || view->base.target != PIPE_TEXTURE_2D || view->need_swizzle ||
++       ss->base.unnormalized_coords || ss->base.compare_mode != PIPE_TEX_COMPARE_NONE || ss->base.max_anisotropy > 1 ||
++       ss->base.min_mip_filter != PIPE_TEX_MIPFILTER_NONE ||
++       ss->base.min_img_filter != PIPE_TEX_FILTER_NEAREST || ss->base.mag_img_filter != PIPE_TEX_FILTER_NEAREST ||
++       ss->base.wrap_s != PIPE_TEX_WRAP_CLAMP_TO_EDGE || ss->base.wrap_t != PIPE_TEX_WRAP_CLAMP_TO_EDGE)
++      return false;
++
++   /* With W 1 everywhere, as on a flat page, the division of the perspective changes nothing */
++   const struct tgsi_interp_coef *pos = quads[0]->posCoef;
++   if (pos->a0[3] != 1.0F || pos->dadx[3] != 0.0F || pos->dady[3] != 0.0F)
++      return false;
++
++   const struct tgsi_interp_coef *coef = &quads[0]->coef[0];
++   const unsigned level = view->base.u.tex.first_level;
++   const unsigned width = u_minify(view->base.texture->width0, level);
++   const unsigned height = u_minify(view->base.texture->height0, level);
++   const float dsdx = coef->dadx[0], dsdy = coef->dady[0], dtdx = coef->dadx[1], dtdy = coef->dady[1];
++   const bool straight = dsdy == 0.0F && dtdx == 0.0F;
++   struct softpipe_cached_tile *dst = sp_get_cached_tile(sp->cbuf_cache[0], quads[0]->input.x0, quads[0]->input.y0,
++                                                         quads[0]->input.layer);
++   const struct softpipe_tex_cached_tile *src = NULL;
++   union tex_tile_address have, addr;
++   have.value = 0;
++   addr.value = 0;
++   addr.bits.level = level;
++   addr.bits.z = view->base.u.tex.first_layer;
++   int ty[2] = { 0, 0 }, row_y = -1;
++
++   bool whole = straight && dsdx > 0.0F;
++   for (unsigned i = 0; whole && i < nr; i++)
++      whole = quads[i]->inout.mask == 0xf && quads[i]->input.y0 == quads[0]->input.y0 &&
++              quads[i]->input.x0 == quads[0]->input.x0 + 2 * (int)i;
++   if (whole) {
++      const int x0 = quads[0]->input.x0, y0 = quads[0]->input.y0;
++      const float t0 = coef->a0[1] + dtdx * (float)x0 + dtdy * (float)y0;
++      const int u0 = copy_run(coef->a0[0] + dsdx * (float)x0 + dsdy * (float)y0, dsdx, 2 * nr, width);
++      if (u0 >= 0) {
++         for (int j = 0; j < 2; j++) {
++            const unsigned v = copy_texcoord(j ? t0 + dtdy : t0, height);
++            float (*to)[4] = &dst->data.color[(y0 + j) & (TILE_SIZE - 1)][x0 & (TILE_SIZE - 1)];
++            addr.bits.y = v / TEX_TILE_SIZE;
++            for (unsigned done = 0, n; done < 2 * nr; done += n) {
++               const unsigned u = u0 + done;
++               n = MIN2(2 * nr - done, TEX_TILE_SIZE - u % TEX_TILE_SIZE);
++               addr.bits.x = u / TEX_TILE_SIZE;
++               src = sp_get_cached_tile_tex(view->cache, addr);
++               copy_row(to + done, &src->data.color[v % TEX_TILE_SIZE][u % TEX_TILE_SIZE], n, over, opaque);
++            }
++         }
++         return true;
++      }
++   }
++
++   for (unsigned i = 0; i < nr; i++) {
++      const struct quad_header *quad = quads[i];
++      const float x = (float) quad->input.x0, y = (float) quad->input.y0;
++      const float s0 = coef->a0[0] + dsdx * x + dsdy * y;
++      const float t0 = coef->a0[1] + dtdx * x + dtdy * y;
++      int u[4], v[4];
++
++      if (straight) {
++         if (row_y != quad->input.y0) {
++            row_y = quad->input.y0;
++            ty[0] = copy_texcoord(t0, height);
++            ty[1] = copy_texcoord(t0 + dtdy, height);
++         }
++         u[0] = u[2] = copy_texcoord(s0, width);
++         u[1] = u[3] = copy_texcoord(s0 + dsdx, width);
++         v[0] = v[1] = ty[0];
++         v[2] = v[3] = ty[1];
++      } else {
++         const float s[4] = { s0, s0 + dsdx, s0 + dsdy, s0 + dsdx + dsdy };
++         const float t[4] = { t0, t0 + dtdx, t0 + dtdy, t0 + dtdx + dtdy };
++         for (int j = 0; j < 4; j++) {
++            u[j] = copy_texcoord(s[j], width);
++            v[j] = copy_texcoord(t[j], height);
++         }
++      }
++
++      for (int j = 0; j < 4; j++) {
++         if (!(quad->inout.mask & (1u << j)))
++            continue;
++         addr.bits.x = (unsigned) u[j] / TEX_TILE_SIZE;
++         addr.bits.y = (unsigned) v[j] / TEX_TILE_SIZE;
++         if (!src || addr.value != have.value) {
++            src = sp_get_cached_tile_tex(view->cache, addr);
++            have = addr;
++         }
++         const float *from = src->data.color[(unsigned) v[j] % TEX_TILE_SIZE][(unsigned) u[j] % TEX_TILE_SIZE];
++         float *to = dst->data.color[(quad->input.y0 + (j >> 1)) & (TILE_SIZE - 1)]
++                                    [(quad->input.x0 + (j & 1)) & (TILE_SIZE - 1)];
++         if (over) {
++            float c[4], keep[4];
++            for (int k = 0; k < 4; k++)
++               c[k] = CLAMP(from[k], 0.0F, 1.0F);
++            const float rest = 1.0F - c[3];
++            for (int k = 0; k < 4; k++)
++               keep[k] = to[k] * rest;
++            for (int k = 0; k < 4; k++) {
++               const float sum = c[k] + keep[k];
++               to[k] = CLAMP(sum, 0.0F, 1.0F);
++            }
++         } else {
++            memcpy(to, from, 4 * sizeof(float));
++         }
++         if (opaque)
++            to[3] = 1.0F;
++      }
++   }
++   return true;
++}
+ 
+ 
+ struct quad_shade_stage
+@@ -109,6 +313,9 @@
+    struct tgsi_exec_machine *machine = softpipe->fs_machine;
+    unsigned i, nr_quads = 0;
+ 
++   if (copy_quads(softpipe, quads, nr))
++      return;
++
+    tgsi_exec_set_constant_buffers(machine, PIPE_MAX_CONSTANT_BUFFERS,
+                                   softpipe->mapped_constants[MESA_SHADER_FRAGMENT]);
+ 
+--- a/src/gallium/drivers/softpipe/sp_state.h
++++ b/src/gallium/drivers/softpipe/sp_state.h
+@@ -75,6 +75,9 @@
+    struct sp_fragment_shader_variant_key key;
+    struct tgsi_shader_info info;
+ 
++   /* The shader only copies the texel of this sampler to colour 0; -1: it does more */
++   int copy_sampler;
++
+    /* See comments about this elsewhere */
+ #if 0
+    struct draw_fragment_shader *draw_shader;
+--- a/src/gallium/drivers/softpipe/sp_state_shader.c
++++ b/src/gallium/drivers/softpipe/sp_state_shader.c
+@@ -47,6 +47,43 @@
+ #include "compiler/shader_enums.h"
+ 
+ 
++/* The sampler of a shader that is only "TEX OUT[0], IN[0].xy, SAMP[n], 2D", or -1 */
++static int
++sp_fs_copy_sampler(const struct tgsi_token *tokens, const struct tgsi_shader_info *info)
++{
++   struct tgsi_parse_context parse;
++   int unit = -1;
++
++   if (info->num_instructions != 2 || info->opcode_count[TGSI_OPCODE_TEX] != 1 ||
++       info->num_inputs != 1 || info->num_outputs != 1 || info->output_semantic_name[0] != TGSI_SEMANTIC_COLOR ||
++       info->output_semantic_index[0] != 0 || (info->input_interpolate[0] != TGSI_INTERPOLATE_LINEAR &&
++        info->input_interpolate[0] != TGSI_INTERPOLATE_PERSPECTIVE) ||
++       info->input_interpolate_loc[0] != TGSI_INTERPOLATE_LOC_CENTER ||
++       tgsi_parse_init(&parse, tokens) != TGSI_PARSE_OK)
++      return -1;
++   while (!tgsi_parse_end_of_tokens(&parse)) {
++      tgsi_parse_token(&parse);
++      if (parse.FullToken.Token.Type != TGSI_TOKEN_TYPE_INSTRUCTION)
++         continue;
++      const struct tgsi_full_instruction *in = &parse.FullToken.FullInstruction;
++      if (in->Instruction.Opcode != TGSI_OPCODE_TEX)
++         continue;
++      const struct tgsi_full_src_register *src = &in->Src[0], *samp = &in->Src[1];
++      const struct tgsi_full_dst_register *dst = &in->Dst[0];
++      if (!in->Instruction.Saturate && in->Texture.Texture == TGSI_TEXTURE_2D && !in->Texture.NumOffsets &&
++          dst->Register.File == TGSI_FILE_OUTPUT && dst->Register.Index == 0 && !dst->Register.Indirect &&
++          dst->Register.WriteMask == TGSI_WRITEMASK_XYZW &&
++          src->Register.File == TGSI_FILE_INPUT && src->Register.Index == 0 && !src->Register.Indirect &&
++          !src->Register.Dimension && !src->Register.Absolute && !src->Register.Negate &&
++          src->Register.SwizzleX == TGSI_SWIZZLE_X && src->Register.SwizzleY == TGSI_SWIZZLE_Y &&
++          samp->Register.File == TGSI_FILE_SAMPLER && !samp->Register.Indirect)
++         unit = samp->Register.Index;
++   }
++   tgsi_parse_free(&parse);
++   return unit;
++}
++
++
+ /**
+  * Create a new fragment shader variant.
+  */
+@@ -67,6 +104,7 @@
+       var->tokens = tgsi_dup_tokens(curfs->tokens);
+ 
+       tgsi_scan_shader(var->tokens, &var->info);
++      var->copy_sampler = sp_fs_copy_sampler(var->tokens, &var->info);
+ 
+       /* See comments elsewhere about draw fragment shaders */
+ #if 0

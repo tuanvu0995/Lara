@@ -2,7 +2,7 @@
 
 use browser_core::downloads::{Action, Jobs, List, Status};
 use browser_core::layout::Rect;
-use browser_core::menu::{Menu, Row};
+use browser_core::menu::{self, Menu, Row};
 use browser_core::text::fit;
 
 use crate::gfx::{self, BODY, Painter, SMALL};
@@ -11,15 +11,22 @@ use crate::theme::{self, Theme};
 pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
     painter.boxed(menu.area, 0, t.menu_bg, t.line);
     for (index, (area, row)) in menu.row_areas().enumerate() {
-        let Row::Item {
-            label,
-            shortcut,
-            enabled,
-            ..
-        } = row
-        else {
-            painter.fill(area, t.line);
-            continue;
+        let (label, shortcut, enabled) = match row {
+            Row::Item {
+                label,
+                shortcut,
+                enabled,
+                ..
+            } => (*label, *shortcut, *enabled),
+            Row::Named(name, _) => (name.as_str(), "", true),
+            Row::Zoom(percent) => {
+                draw_zoom(painter, t, area, *percent);
+                continue;
+            }
+            Row::Separator => {
+                painter.fill(area, t.line);
+                continue;
+            }
         };
         let highlighted = menu.highlight == Some(index);
         let (color, hint) = match (highlighted, enabled) {
@@ -40,6 +47,43 @@ pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
     }
 }
 
+fn draw_zoom(painter: &mut Painter<'_>, t: &Theme, area: Rect, percent: u32) {
+    let left = area.x + theme::SP4;
+    painter.text(BODY, left, area.y, area.h, "Zoom", t.text);
+    let [smaller, bigger] = menu::zoom_buttons(area);
+    for button in [smaller, bigger] {
+        painter.boxed(button, theme::RADIUS, t.surface, t.line);
+    }
+    // A minus and a plus, 7 px across.
+    for button in [smaller, bigger] {
+        let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+        painter.fill(
+            Rect {
+                x: x - 3,
+                y,
+                w: 7,
+                h: 1,
+            },
+            t.text,
+        );
+        if button == bigger {
+            painter.fill(
+                Rect {
+                    x,
+                    y: y - 3,
+                    w: 1,
+                    h: 7,
+                },
+                t.text,
+            );
+        }
+    }
+    let text = format!("{percent}%");
+    let width = text.len() as i32 * gfx::advance(SMALL);
+    let middle = (smaller.x + smaller.w + bigger.x) / 2;
+    painter.text(SMALL, middle - width / 2, area.y, area.h, &text, t.text);
+}
+
 /// The shortcut at the right end of a menu row, as the system's menus draw it (gui/compositor.c, `draw_keys`):
 /// on MeoOS a shortcut with the Leader key starts with the paw instead of "Ctrl".
 fn draw_keys(painter: &mut Painter<'_>, keys: &str, inner: Rect, color: u32) {
@@ -53,7 +97,14 @@ fn draw_keys(painter: &mut Painter<'_>, keys: &str, inner: Rect, color: u32) {
             painter.text(SMALL, x + PAW + PAW_GAP, inner.y, inner.h, rest, color);
         }
         _ => {
-            painter.text(SMALL, inner.x + inner.w - keys.len() as i32 * advance, inner.y, inner.h, keys, color);
+            painter.text(
+                SMALL,
+                inner.x + inner.w - keys.len() as i32 * advance,
+                inner.y,
+                inner.h,
+                keys,
+                color,
+            );
         }
     }
 }
@@ -100,6 +151,7 @@ pub fn draw_downloads(painter: &mut Painter<'_>, t: &Theme, list: &List, jobs: &
                 Action::Stop => "close",
                 Action::Retry => "rotr",
                 Action::Show => "files",
+                Action::Resume => "play",
             };
             painter.icon(icon, entry.button, t.text);
         }

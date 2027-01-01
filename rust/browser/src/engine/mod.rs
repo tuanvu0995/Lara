@@ -44,6 +44,8 @@ pub struct View {
     pub zoom: u32,
     /// How many times the text being found is in the page; `None` until the page has answered.
     pub found: Option<u32>,
+    pub playing: bool,
+    pub muted: bool,
 }
 
 /// What was right-clicked in a page.
@@ -51,6 +53,8 @@ pub struct Clicked {
     pub link: Option<String>,
     pub picture: Option<String>,
     pub selection: bool,
+    /// The selected text, as far as a menu shows and searches for it.
+    pub selected: String,
     pub field: bool,
 }
 
@@ -83,6 +87,10 @@ pub enum EngineEvent {
     AskFolder(u64),
     /// A page entered (true) or left full screen.
     FullScreen(u64, bool),
+    /// A page was written to the file asked for (`Engine::save_page`), or not: its number.
+    Saved(i32, bool),
+    /// A report that the application reads itself (`report::ASK` and those after it): view, kind, values, text.
+    Report(u64, u32, [i32; 4], String),
 }
 
 /// A running engine.
@@ -116,27 +124,130 @@ fn some(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// How the engine draws pages (docs/browser.md). Software drawing is the default and the fallback whenever the
+/// GPU permission, device, `meo-vulkan` package or EGL/Zink initialization is unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Graphics {
+    /// Mesa softpipe compositing with CPU Skia painting.
+    #[default]
+    Software,
+    /// Mesa Zink (OpenGL ES on Vulkan) compositing with CPU Skia painting.
+    GpuCompositor,
+    /// Mesa Zink compositing and GPU Skia painting.
+    GpuPaint,
+}
+
+#[cfg(feature = "senos")]
+const VULKAN_LIB: &str = "/data/apps/meo-vulkan/lib";
+#[cfg(feature = "senos")]
+const VULKAN_LOADER: &str = "/data/apps/meo-vulkan/lib/libvulkan.so.1";
+#[cfg(feature = "senos")]
+const VULKAN_DRM: &str = "/data/apps/meo-vulkan/lib/libdrm.so.2";
+#[cfg(feature = "senos")]
+const LARA_DRM_BRIDGE: &str = "/data/apps/lara/lib/liblara-drm-bridge.so";
+#[cfg(all(feature = "senos", target_arch = "x86_64"))]
+const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/intel_icd.json";
+#[cfg(all(feature = "senos", not(target_arch = "x86_64")))]
+const VULKAN_ICD: &str = "/data/apps/meo-vulkan/share/vulkan/icd.d/virtio_icd.json";
+
+/// Checks that `/dev/gpu0` and `meo-vulkan`'s Vulkan loader, ICD and libdrm shim are there before starting
+/// `lara-web`. MeoOS may let only the engine's programs open the GPU and not this window, so a refusal (EACCES) is
+/// not an answer for the engine: `lara-web` tries for itself and falls back to softpipe.
+#[cfg(feature = "senos")]
+fn gpu_device_available() -> bool {
+    use std::path::Path;
+    if !Path::new(VULKAN_LOADER).is_file()
+        || !Path::new(VULKAN_DRM).is_file()
+        || !Path::new(VULKAN_ICD).is_file()
+    {
+        return false;
+    }
+    // SAFETY: Static NUL-terminated path; closes the descriptor immediately on success.
+    let fd = unsafe { libc::open(c"/dev/gpu0".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+    if fd < 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::EACCES);
+    }
+    // SAFETY: `fd` was just opened by us.
+    unsafe { libc::close(fd) };
+    true
+}
+
+/// Without GPU drawing neither this process nor the engine, which runs code from the internet, needs `/dev/gpu0`:
+/// `C3_drop_gpu` takes it away from both until Lara is started again. A MeoOS without the call refuses it, and all
+/// stays as it was.
+#[cfg(feature = "gpu")]
+fn give_up_gpu() {
+    const DROP_GPU: libc::c_long = 0x100D;
+    // SAFETY: The call takes no arguments and touches no memory of ours.
+    unsafe { libc::syscall(DROP_GPU) };
+}
+
 impl Engine {
     /// Starts the program at `path` as the engine.
-    pub fn start(path: &str) -> Result<Self, Error> {
+    pub fn start(path: &str, graphics: Graphics) -> Result<Self, Error> {
         let (socket, theirs) = Socket::pair()?;
         // SenOS: WebKit's own sandbox cannot run there. The JIT stays on: the package declares `jit`, and the system
         // gives the engine's processes writable and executable memory (docs/browser.md).
         // The engine is the library package `webkit` (tools/lara-webkit.sh), whose libraries the loader finds only
-        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit"). Skia paints the
-        // page tiles on the CPU: with our Mesa this scrolls 2.5 times as fast for the same memory ("Memory and start").
-        let libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
-        let changes: &[(&str, &str)] = if cfg!(feature = "senos") {
-            &[("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"), ("LD_LIBRARY_PATH", libs),
-              ("GIGACAGE_ENABLED", "0"), ("GALLIUM_DRIVER", "softpipe"),
-              ("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1")]
+        // through this; FFmpeg's, when downloaded, come after them (docs/browser.md, "Our WebKit").
+        // Software drawing (softpipe + CPU Skia) stays the default and fallback: GPU drawing via Zink is used only
+        // when requested AND `/dev/gpu0` plus `meo-vulkan` are reachable (lara-web then verifies EGL/Zink before
+        // spawning the web process).
+        let base_libs = "/data/apps/webkit/lib:/data/apps/webkit/lib/pulseaudio:/data/apps/webkit/lib/libproxy:/data/codecs/ffmpeg63/lib";
+        #[cfg(feature = "senos")]
+        let gpu_libs = format!("{base_libs}:{VULKAN_LIB}");
+        #[cfg(feature = "senos")]
+        let preload = if std::path::Path::new(LARA_DRM_BRIDGE).is_file() {
+            format!("{VULKAN_DRM}:{LARA_DRM_BRIDGE}")
         } else {
-            &[]
+            VULKAN_DRM.to_owned()
         };
-        let child = spawn::spawn(path, &theirs, ENGINE_FD, changes)
+        #[cfg(feature = "senos")]
+        let use_gpu = graphics != Graphics::Software && gpu_device_available();
+        #[cfg(not(feature = "senos"))]
+        let _ = (base_libs, graphics);
+        #[cfg(feature = "gpu")]
+        if !use_gpu {
+            give_up_gpu();
+        }
+
+        #[cfg(feature = "senos")]
+        let screen = {
+            let (width, height) = crate::platform::senos::screen_size();
+            format!("{width}x{height}")
+        };
+        let mut env_entries: Vec<(&str, &str)> = Vec::new();
+        #[cfg(feature = "senos")]
+        {
+            // With a screen WebKit takes its frames from lara-web's 60 Hz clock (web/lara-web/platform.c).
+            env_entries.push(("LARA_SCREEN", &screen));
+            env_entries.push(("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"));
+            env_entries.push(("GIGACAGE_ENABLED", "0"));
+            if use_gpu {
+                // `meo-vulkan/lib` comes after `webkit/lib` so libc matches webkit's dynamic linker, while
+                // `libvulkan.so.1` resolves from `meo-vulkan`. Preloading `meo-vulkan`'s `libdrm.so.2` makes
+                // both Mesa EGL/Zink and the Venus/ANV ICD use MeoOS's DRM shim instead of Debian's libdrm.
+                env_entries.push(("LD_LIBRARY_PATH", &gpu_libs));
+                env_entries.push(("LD_PRELOAD", &preload));
+                env_entries.push(("VK_DRIVER_FILES", VULKAN_ICD));
+                env_entries.push(("MESA_LOADER_DRIVER_OVERRIDE", "zink"));
+                env_entries.push(("LARA_GPU_REQUESTED", "1"));
+                if graphics == Graphics::GpuCompositor {
+                    env_entries.push(("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1"));
+                }
+            } else {
+                env_entries.push(("LD_LIBRARY_PATH", base_libs));
+                env_entries.push(("GALLIUM_DRIVER", "softpipe"));
+                env_entries.push(("WEBKIT_SKIA_ENABLE_CPU_RENDERING", "1"));
+            }
+        }
+        let child = spawn::spawn(path, &theirs, ENGINE_FD, &env_entries)
             .map_err(|error| format!("cannot run {path}: {error}"))?;
         Ok(Self {
-            running: Some(Running { socket, _child: child }),
+            running: Some(Running {
+                socket,
+                _child: child,
+            }),
             views: HashMap::new(),
             last_view: 0,
             held: Vec::new(),
@@ -210,6 +321,14 @@ impl Engine {
                         events.push(EngineEvent::Painted(id, changed));
                     }
                 }
+                report::ASK..=report::SUGGESTIONS => {
+                    events.push(EngineEvent::Report(
+                        id,
+                        message.kind,
+                        message.value,
+                        text_of(message.text),
+                    ));
+                }
                 _ => apply(&mut self.views, id, &message, &mut events),
             }
         }
@@ -231,12 +350,13 @@ impl Engine {
         self.held.retain(|&(id, at)| {
             let ready = at <= now;
             if ready {
-                due.push(id);
+                // An answer that is a little late does not put off the ones after it.
+                due.push((id, if now - at < FRAME_GAP / 2 { at } else { now }));
             }
             !ready
         });
-        for id in due {
-            self.last_done.insert(id, now);
+        for (id, done) in due {
+            self.last_done.insert(id, done);
             if self.views.contains_key(&id) {
                 self.send(Command::FrameDone, id, [0; 4], "")?;
             }
@@ -253,11 +373,12 @@ impl Engine {
             .min()
     }
 
-    pub fn create_view(&mut self, size: (i32, i32)) -> Result<u64, Error> {
+    /// A new view; a `private` one keeps nothing.
+    pub fn create_view(&mut self, size: (i32, i32), private: bool) -> Result<u64, Error> {
         self.last_view += 1;
         let id = self.last_view;
         self.views.insert(id, View::default());
-        self.send(Command::Create, id, [size.0, size.1, 0, 0], "")?;
+        self.send(Command::Create, id, [size.0, size.1, i32::from(private), 0], "")?;
         Ok(id)
     }
 
@@ -308,9 +429,15 @@ impl Engine {
         self.send(Command::Go, view, [delta, 0, 0, 0], "")
     }
 
+    /// Loads the page again. After a failed load WebKit still has the page before it, or none: its reload would
+    /// bring that one back, or do nothing. So the address that failed is asked for instead.
     pub fn reload(&mut self, view: u64) -> Result<(), Error> {
         if let Some(state) = self.views.get_mut(&view) {
             state.crashed = false;
+            if state.failure.is_some() && !state.url.is_empty() {
+                let url = state.url.clone();
+                return self.load(view, &url);
+            }
         }
         self.send(Command::Reload, view, [0; 4], "")
     }
@@ -353,12 +480,19 @@ impl Engine {
 
     /// Tells pages the look (`prefers-color-scheme`).
     pub fn answer_folder(&mut self, download: u64, allowed: bool) -> Result<(), Error> {
-        self.send(Command::Folder, 0, [download as i32, i32::from(allowed), 0, 0], "")
+        self.send(
+            Command::Folder,
+            0,
+            [download as i32, i32::from(allowed), 0, 0],
+            "",
+        )
     }
 
     /// The view's zoom in percent (100 as the page was made).
     pub fn zoom(&self, view: u64) -> u32 {
-        self.views.get(&view).map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
+        self.views
+            .get(&view)
+            .map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
     }
 
     /// Finds `text` in the page (`Find::Text`), moves to the next or previous match, or stops.
@@ -382,6 +516,50 @@ impl Engine {
         self.send(Command::Unfullscreen, view, [0; 4], "")
     }
 
+    /// Answers a view's question: `row` of a drop-down list, `text` for a prompt, a sign-in or a file.
+    pub fn answer(
+        &mut self,
+        view: u64,
+        request: i32,
+        accepted: bool,
+        row: i32,
+        text: &str,
+    ) -> Result<(), Error> {
+        self.send(
+            Command::Answer,
+            view,
+            [request, i32::from(accepted), row, 0],
+            text,
+        )
+    }
+
+    /// Asks for a search engine's suggestions, which come as `report::SUGGESTIONS` with this number.
+    pub fn suggest(&mut self, serial: i32, url: &str) -> Result<(), Error> {
+        self.send(Command::Suggest, 0, [serial, 0, 0, 0], url)
+    }
+
+    pub fn mute(&mut self, view: u64, muted: bool) -> Result<(), Error> {
+        self.send(Command::Mute, view, [i32::from(muted), 0, 0, 0], "")
+    }
+
+    /// Writes the view's page into the file at `path`; `EngineEvent::Saved` says when.
+    pub fn save_page(&mut self, view: u64, number: i32, path: &str) -> Result<(), Error> {
+        self.send(Command::SavePage, view, [number, 0, 0, 0], path)
+    }
+
+    pub fn pause_download(&mut self, id: u64) -> Result<(), Error> {
+        self.send(Command::Pause, 0, [id as i32, 0, 0, 0], "")
+    }
+
+    pub fn resume_download(&mut self, id: u64) -> Result<(), Error> {
+        self.send(Command::Resume, 0, [id as i32, 0, 0, 0], "")
+    }
+
+    /// Forgets cookies, site data and caches.
+    pub fn clear_data(&mut self) -> Result<(), Error> {
+        self.send(Command::Clear, 0, [0; 4], "")
+    }
+
     pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
         self.send(Command::Theme, 0, [i32::from(dark), 0, 0, 0], "")
     }
@@ -395,7 +573,12 @@ impl Engine {
 fn icon_of(side: i32, bytes: &[u8]) -> Option<Vec<u32>> {
     let count = wire::ICON_SIDE * wire::ICON_SIDE;
     (side as usize == wire::ICON_SIDE && bytes.len() == count * 4).then(|| {
-        bytes.as_chunks::<4>().0.iter().map(|p| u32::from_ne_bytes(*p)).collect()
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| u32::from_ne_bytes(*p))
+            .collect()
     })
 }
 
@@ -418,12 +601,23 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
             events.push(EngineEvent::Changed(id));
         }
         report::FULLSCREEN => events.push(EngineEvent::FullScreen(id, first != 0)),
+        report::SAVED => events.push(EngineEvent::Saved(first, second != 0)),
+        report::AUDIO => {
+            if let Some(view) = views.get_mut(&id) {
+                view.playing = first != 0;
+                view.muted = second != 0;
+            }
+            events.push(EngineEvent::Changed(id));
+        }
         report::DOWNLOAD => {
-            let (name, error) = text.split_once('\n').unwrap_or((&text, ""));
+            let mut lines = text.splitn(3, '\n');
+            let (name, error) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+            let source = lines.next().unwrap_or("").to_owned();
             let status = match second {
                 0 => Status::Running,
                 1 => Status::Done,
                 2 => Status::Stopped,
+                4 => Status::Paused,
                 _ => Status::Failed,
             };
             let kilobytes = |value: i32| u64::try_from(value).unwrap_or(0) * 1024;
@@ -436,16 +630,19 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
                 bytes_per_second: None,
                 error: some(error),
                 can_retry: true,
+                source,
             })));
         }
         report::MENU => {
-            let (link, picture) = text.split_once('\n').unwrap_or((&text, ""));
+            let mut lines = text.splitn(3, '\n');
+            let (link, picture) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""));
             events.push(EngineEvent::Menu(
                 id,
                 Box::new(Clicked {
                     link: some(link),
                     picture: some(picture),
                     selection: first & wire::UNDER_SELECTION != 0,
+                    selected: lines.next().unwrap_or("").to_owned(),
                     field: first & wire::UNDER_FIELD != 0,
                 }),
             ));

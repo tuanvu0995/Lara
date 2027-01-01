@@ -62,6 +62,34 @@ pub trait Window {
     }
     /// The menus of the system's top bar, as MeoOS's `win_set_menus` reads them.
     fn set_menus(&mut self, _spec: &str) {}
+    /// The pointer's shape over the window's content: a number of MeoOS's `enum win_cursor`.
+    fn set_pointer(&mut self, _shape: i32) {}
+    /// Opens the system's file chooser, right after the user's click; `endings` ("pdf,png") are what the asker
+    /// takes. `Event::FilePicked` says that it closed. False if there is none or the system refused.
+    fn pick_file(&mut self, _endings: &str) -> bool {
+        false
+    }
+    /// Opens the chooser to save a file, `name` suggested; `Event::FilePicked` says that it closed.
+    fn pick_save(&mut self, _name: &str) -> bool {
+        false
+    }
+    /// Ends a save: the file that `take_file` gave takes its name, or is dropped.
+    fn end_save(&mut self, _file: std::fs::File, _keep: bool) -> bool {
+        false
+    }
+    /// The file that was chosen and its name, if one was.
+    fn take_file(&mut self) -> Option<(std::fs::File, String)> {
+        None
+    }
+    /// Seconds to add to UTC for local time at `utc`.
+    fn utc_offset(&mut self, _utc: u64) -> i64 {
+        0
+    }
+    /// The next link that another app handed over, if one waits: at start and on `Event::Link`. What is not a web
+    /// link is dropped.
+    fn take_link(&mut self) -> Option<String> {
+        None
+    }
     /// Opens the system's file manager at `path`'s folder with it selected; false if the system refused. Only
     /// right after the user's click or key press.
     fn show_in_files(&mut self, _path: &std::path::Path) -> bool {

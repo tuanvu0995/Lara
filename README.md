@@ -53,7 +53,8 @@ packages are published with the source.
 WebKit is not in this repository: `tools/lara-webkit.sh` downloads WPE WebKit 2.54.4 from Debian's archive
 (`wpewebkit_2.54.4.orig.tar.xz`, checked against its SHA-256) and builds it. The only changes are made at build
 time and are listed in [NOTICE.md](NOTICE.md): the helper programs get lower-case names, and some features
-are switched off by CMake options. Mesa gets one patch, `tools/patches/mesa-softpipe-lazy-tex-cache.patch`.
+are switched off by CMake options. Mesa gets the patches
+`tools/patches/mesa-*.patch`.
 
 The engine contains no decoders or encoders of H.264, H.265 or AAC, and this repository holds none of their
 sources or binaries; `tools/lara-engine.py` leaves those Debian packages out on purpose.

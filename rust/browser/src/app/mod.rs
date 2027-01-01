@@ -20,19 +20,43 @@ use crate::theme::{self, METRICS, Theme};
 /// The sizes a page can be zoomed to, in percent.
 const ZOOM_STEPS: [u32; 12] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 
+mod asks;
+mod bar;
 mod clipboard;
 mod downloads;
+mod downloads_page;
+mod files;
 mod find;
 mod menus;
-mod settings;
+mod more;
+mod newtab;
+mod own_pages;
+pub mod settings;
+mod shared;
+mod suggest;
+mod tab_ops;
 mod title_bar;
 mod top_menus;
+mod window;
 
 use browser_core::menu::Menu;
 use browser_core::search;
 use browser_core::settings::Settings;
 use browser_core::wire;
 use clipboard::{Edit, Reader};
+use own_pages::Own;
+use shared::Closed;
+pub use shared::Shared;
+
+/// The most sites whose picture is kept.
+const ICONS_MAX: usize = 300;
+
+/// What a window asks the loop over all windows for: one more window.
+pub struct Want {
+    pub private: bool,
+    /// What it shows at first.
+    pub url: Option<String>,
+}
 
 type Error = Box<dyn std::error::Error>;
 
@@ -41,8 +65,12 @@ struct Tab {
     view: u64,
     /// Something was loaded into it.
     used: bool,
-    /// It shows the browser's settings in place of a page.
-    settings: bool,
+    /// Narrow, first in the strip, without a close button.
+    pinned: bool,
+    /// The page of the browser itself that it shows in place of a site.
+    page: Option<Own>,
+    /// The address that the history last took from it.
+    recorded: String,
     /// When the load that is running, or the last one, began.
     load_started: Option<Instant>,
     /// The URL that failed and why, once it has been found out.
@@ -82,8 +110,6 @@ pub struct App<W: Window> {
     downloads: downloads::Downloads,
     settings: Settings,
     store: settings::Store,
-    /// The list of tabs as it was last written.
-    saved_tabs: String,
     /// Where the pointer was last.
     pointer: (i32, i32),
     click_count: i32,
@@ -93,6 +119,18 @@ pub struct App<W: Window> {
     page_full_screen: Option<u64>,
     /// The spec of the top bar's menus last given to the system.
     menus: String,
+    /// A private window: its pages keep nothing.
+    private: bool,
+    /// New windows asked for.
+    wants: Vec<Want>,
+    /// Something changed that the other windows show too.
+    shared_changed: bool,
+    gained_focus: bool,
+    closed: Vec<Closed>,
+    /// What the lines of the top bar's menus do, as last given to the system.
+    menu_actions: Vec<Option<top_menus::Action>>,
+    /// Questions of pages, suggestions, history, bookmarks, tooltips and the pointer (`more.rs`).
+    more: more::More,
     dirty: bool,
     /// The part of the front page's picture that changed since it was last shown, while nothing else did.
     page_damage: Option<[i32; 4]>,
@@ -105,21 +143,15 @@ impl<W: Window> App<W> {
         self.follows_system = true;
     }
 
-    pub fn new(window: W, engine: Engine, theme: &'static Theme, urls: &[String]) -> Result<Self, Error> {
+    /// A window without tabs yet (`start`), around `window`. What the windows share is lent to it later.
+    pub fn new(window: W, theme: &'static Theme, private: bool, has_engine: bool) -> Result<Self, Error> {
         let (width, height) = window.size();
         let bar = window.title_bar();
-        let store = settings::Store::open();
-        let settings = store.settings();
-        let reopened = if urls.is_empty() && settings.reopen {
-            store.tabs()
-        } else {
-            Vec::new()
-        };
-        let mut app = Self {
+        Ok(Self {
             window,
-            diagnoser: engine.is_present().then(Diagnoser::new).transpose()?,
+            diagnoser: has_engine.then(Diagnoser::new).transpose()?,
             network: true,
-            engine,
+            engine: Engine::absent(),
             theme,
             follows_system: false,
             tabs: Tabs::default(),
@@ -140,78 +172,29 @@ impl<W: Window> App<W> {
             menu: None,
             bar: title_bar::TitleBar::default(),
             downloads: downloads::Downloads::default(),
-            settings,
-            store,
-            saved_tabs: String::new(),
+            settings: Settings::default(),
+            store: settings::Store::open(),
             pointer: (0, 0),
             click_count: 1,
             focused: true,
             title: String::new(),
             page_full_screen: None,
             menus: String::new(),
+            private,
+            wants: Vec::new(),
+            shared_changed: false,
+            gained_focus: false,
+            closed: Vec::new(),
+            menu_actions: Vec::new(),
+            more: more::More::default(),
             dirty: true,
             page_damage: None,
             quit: false,
-        };
-        for url in urls {
-            let url = address::to_url(url).ok_or_else(|| format!("not an address: {url}"))?;
-            app.new_tab()?;
-            app.load(&url)?;
-        }
-        for url in &reopened {
-            app.new_tab()?;
-            app.load(url)?;
-        }
-        if urls.is_empty() && reopened.is_empty() {
-            app.new_tab()?;
-        }
-        app.engine.set_dark(theme.dark)?;
-        Ok(app)
+        })
     }
 
-    /// Runs until the window or the last tab is closed.
-    pub fn run(&mut self) -> Result<(), Error> {
-        while !self.quit {
-            while let Some(event) = self.window.next_event() {
-                self.handle(event)?;
-                if self.quit {
-                    return Ok(());
-                }
-            }
-            for event in self.engine.receive()? {
-                self.engine_event(event)?;
-            }
-            for answer in self
-                .diagnoser
-                .as_mut()
-                .map(Diagnoser::answers)
-                .unwrap_or_default()
-            {
-                self.diagnosed(answer);
-            }
-            if self.quit {
-                break;
-            }
-            if self.dirty {
-                self.save_tabs();
-                self.draw();
-                self.dirty = false;
-                self.page_damage = None;
-                // Drawing may have read events into the window system's queue, where poll cannot see them.
-                continue;
-            }
-            if let Some(changed) = self.page_damage.take() {
-                if !self.draw_page_part(changed) {
-                    self.draw();
-                }
-                continue;
-            }
-            let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
-            let held = self.engine.next_answer();
-            wait(&[self.window.fd(), self.engine.wake_fd(), diagnoser], held)?;
-            self.engine.answer_frames()?;
-        }
-        Ok(())
+    pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
+        self.engine.set_dark(dark)
     }
 
     fn view(&self) -> Option<u64> {
@@ -243,8 +226,18 @@ impl<W: Window> App<W> {
                 &METRICS,
             )
         };
-        if self.finding.is_some() {
-            self.layout.add_find_bar(&METRICS);
+        if self.tabs.active().is_some_and(|tab| tab.page.is_some()) {
+            self.layout.without_toolbar();
+        } else {
+            let badge = if self.private { chrome::BADGE_W } else { 0 };
+            self.layout
+                .add_toolbar_extras(badge, !self.downloads.jobs.is_empty(), &METRICS);
+            if self.settings.bar {
+                self.layout.add_bookmarks_bar(chrome::BOOKMARKS_H);
+            }
+            if self.finding.is_some() {
+                self.layout.add_find_bar(&METRICS);
+            }
         }
         self.dirty = true;
     }
@@ -273,12 +266,33 @@ impl<W: Window> App<W> {
     }
 
     fn new_tab(&mut self) -> Result<(), Error> {
-        let view = self.engine.create_view(self.page_size())?;
+        let view = self.engine.create_view(self.page_size(), self.private)?;
         self.add_tab(Tab {
             view,
             ..Tab::default()
         })?;
         self.editing = Some(LineEdit::default());
+        Ok(())
+    }
+
+    /// Opens what other apps handed over, each link in a tab of its own; a new tab that nobody touched is used.
+    pub fn open_handed_links(&mut self) -> Result<(), Error> {
+        while let Some(url) = self.window.take_link() {
+            if let Some(view) = self.page_full_screen {
+                self.page_full_screen(view, false)?;
+                self.engine.leave_full_screen(view)?;
+            }
+            let typed = self.editing.as_ref().is_some_and(|line| !line.text().is_empty());
+            if typed
+                || self
+                    .tabs
+                    .active()
+                    .is_none_or(|tab| tab.used || tab.page.is_some())
+            {
+                self.new_tab()?;
+            }
+            self.load(&url)?;
+        }
         Ok(())
     }
 
@@ -305,6 +319,7 @@ impl<W: Window> App<W> {
             self.editing = None;
             self.invalid_address = false;
             self.held = None;
+            self.more.asks.own = None;
         }
         self.engine
             .set_focus(view, self.focused && self.editing.is_none())
@@ -316,14 +331,38 @@ impl<W: Window> App<W> {
         self.switched(previous)
     }
 
+    /// Ends the tab at `index`, whose page is remembered unless the window is private.
+    fn discard_tab(&mut self, index: usize) -> Result<Option<u64>, Error> {
+        let Some(tab) = self.tabs.close(index) else {
+            return Ok(None);
+        };
+        if tab.used
+            && tab.page.is_none()
+            && !self.private
+            && let Some(view) = self.engine.view(tab.view)
+            && browser_core::history::is_remembered(&view.url)
+        {
+            let closed = Closed {
+                url: view.url.clone(),
+                title: view.title.clone(),
+            };
+            Shared::remember_closed(&mut self.closed, closed);
+            self.shared_changed = true;
+        }
+        self.forget_asks(tab.view);
+        self.engine.destroy_view(tab.view)?;
+        Ok(Some(tab.view))
+    }
+
+    /// Closes a tab; with the last one the window.
     fn close_tab(&mut self, index: usize) -> Result<(), Error> {
         let previous = self.view();
-        let Some(tab) = self.tabs.close(index) else {
-            return Ok(());
-        };
-        self.engine.destroy_view(tab.view)?;
-        if self.tabs.is_empty() {
+        // The last tab stays until the window goes, so that its address can be kept for the next start.
+        if self.tabs.len() == 1 && index == 0 {
             self.quit = true;
+            return Ok(());
+        }
+        if self.discard_tab(index)?.is_none() {
             return Ok(());
         }
         self.switched(previous)
@@ -334,7 +373,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         tab.used = true;
-        tab.settings = false;
+        let was_own = tab.page.take().is_some();
         // Asked for again: what was found out about an earlier try no longer holds.
         tab.failed = None;
         tab.load_started = Some(Instant::now());
@@ -343,11 +382,18 @@ impl<W: Window> App<W> {
             // A page on this machine: the system asks the user once for its folder, as for a download.
             self.window.may_read_files(folder);
         }
+        if was_own {
+            self.own_changed()?;
+        }
         self.leave_address()?;
         self.engine.load(view, url)
     }
 
     fn edit_address(&mut self) -> Result<(), Error> {
+        // The browser's own pages have no address field: a new tab has one.
+        if self.tabs.active().is_some_and(|tab| tab.page.is_some()) {
+            return self.new_tab();
+        }
         let mut line = LineEdit::default();
         if let Some(view) = self.view() {
             line.set(self.engine.view(view).map_or("", |view| view.url.as_str()));
@@ -400,7 +446,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         let (view, used) = (tab.view, tab.used);
-        if tab.settings {
+        if tab.page.is_some() {
             return Ok(());
         }
         if self.engine.view(view).is_some_and(|state| !state.is_loading) {
@@ -434,7 +480,8 @@ impl<W: Window> App<W> {
 
     fn cover(&self) -> PageCover {
         match self.tabs.active() {
-            Some(tab) if tab.settings => PageCover::Settings,
+            Some(tab) if tab.page.is_some() => PageCover::Own,
+            Some(tab) if !tab.used && !self.private && !self.settings.blank_tab => PageCover::NewTab,
             Some(tab) if !tab.used => PageCover::Empty,
             Some(_) if !self.engine.is_present() => PageCover::NoEngine,
             Some(tab) => match self.engine.view(tab.view) {
@@ -473,7 +520,11 @@ impl<W: Window> App<W> {
     }
 
     fn handle(&mut self, event: Event) -> Result<(), Error> {
+        if self.more_event(&event)? {
+            return Ok(());
+        }
         match event {
+            Event::FilePicked => {}
             Event::Close => self.quit = true,
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
@@ -483,6 +534,7 @@ impl<W: Window> App<W> {
                 self.dirty = true;
             }
             Event::Theme { .. } => {}
+            Event::Link => self.open_handed_links()?,
             Event::Menu(index) => self.top_menu(index)?,
             Event::Resize { .. } => {
                 // The system ended full screen (Esc of the system, focus loss): the page leaves it too.
@@ -498,6 +550,7 @@ impl<W: Window> App<W> {
             }
             Event::Focus(focused) => {
                 self.focused = focused;
+                self.gained_focus |= focused;
                 if !focused {
                     self.close_popups();
                 }
@@ -507,7 +560,7 @@ impl<W: Window> App<W> {
             }
             Event::PointerMove { x, y, .. } if self.list_open() => {
                 self.pointer = (x, y);
-                self.dirty = true;
+                self.list_move(x, y);
             }
             Event::PointerMove { x, y, .. } if self.menu.is_none() && self.bar_pointer(x, y, None)? => {
                 self.pointer = (x, y);
@@ -585,7 +638,7 @@ impl<W: Window> App<W> {
         let cover = self.cover();
         let has_button = !matches!(
             cover,
-            PageCover::None | PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+            PageCover::None | PageCover::Empty | PageCover::Own | PageCover::NewTab | PageCover::NoEngine
         );
         if has_button && target == Target::Page {
             let on_button = chrome::message_button(self.layout.page, cover).contains(x, y);
@@ -653,6 +706,10 @@ impl<W: Window> App<W> {
             return self.downloads_press(x, y, button);
         }
         let target = self.layout.hit(x, y);
+        if self.layout.bar.contains(x, y) {
+            self.leave_address()?;
+            return self.bar_press(x, y, button, modifiers);
+        }
         if target != Target::Address && self.editing.is_some() {
             self.leave_address()?;
         }
@@ -666,12 +723,8 @@ impl<W: Window> App<W> {
                     self.held = Some(button);
                     self.send_pointer(wire::POINTER_DOWN, x, y, Some(button), modifiers)?;
                 }
-                PageCover::Empty | PageCover::NoEngine => {}
-                PageCover::Settings => {
-                    if button == Button::Left {
-                        self.settings_press(x, y);
-                    }
-                }
+                PageCover::Empty | PageCover::NoEngine | PageCover::Own => {}
+                PageCover::NewTab => self.new_tab_press(x, y, button)?,
                 cover => {
                     if button == Button::Left
                         && chrome::message_button(self.layout.page, cover).contains(x, y)
@@ -687,6 +740,7 @@ impl<W: Window> App<W> {
             (Target::Tab(index), Button::Left) => self.select(|tabs| tabs.activate(index))?,
             (Target::NewTab, Button::Left) => self.new_tab()?,
             (Target::Menu, Button::Left) => self.open_main_menu(),
+            (Target::Downloads, Button::Left) => self.toggle_downloads(),
             (Target::FindField, Button::Left) => self.focus_find(),
             (Target::FindPrevious, Button::Left) => self.find_step(Find::Previous)?,
             (Target::FindNext, Button::Left) => self.find_step(Find::Next)?,
@@ -757,7 +811,7 @@ impl<W: Window> App<W> {
                     && key == Key::Enter
                     && !matches!(
                         self.cover(),
-                        PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+                        PageCover::Empty | PageCover::Own | PageCover::NewTab | PageCover::NoEngine
                     ) =>
             {
                 self.press_message_button()
@@ -770,11 +824,19 @@ impl<W: Window> App<W> {
     fn shortcut(&mut self, key: Key, modifiers: Modifiers) -> Result<bool, Error> {
         let Modifiers { shift, ctrl, alt } = modifiers;
         match key {
+            Key::Char('t' | 'T') if ctrl && shift => self.reopen_tab()?,
+            Key::Char('a' | 'A') if ctrl && shift => self.open_tab_search(),
+            Key::Char('b' | 'B') if ctrl && shift => self.set_bar(!self.settings.bar)?,
+            Key::Char('n' | 'N') if ctrl => self.ask_window(shift, None),
+            Key::Char('s' | 'S') if ctrl && !shift => self.save_page()?,
             Key::Char('t' | 'T') if ctrl => self.new_tab()?,
             Key::Char('w' | 'W') if ctrl => self.close_tab(self.tabs.active_index())?,
             Key::Char('l' | 'L') if ctrl => self.edit_address()?,
             Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
-            Key::Char('j' | 'J') if ctrl => self.toggle_downloads(),
+            Key::Char('j' | 'J') if ctrl => self.open_own(Own::Downloads)?,
+            Key::Char('h' | 'H') if ctrl => self.open_own(Own::History)?,
+            Key::Char('o' | 'O') if ctrl && shift => self.open_own(Own::Bookmarks)?,
+            Key::Char('o' | 'O') if ctrl => self.open_file()?,
             Key::Char('f' | 'F') if ctrl => self.open_find()?,
             Key::Function(3) if self.finding.is_some() => {
                 self.find_step(if shift { Find::Previous } else { Find::Next })?
@@ -849,7 +911,7 @@ impl<W: Window> App<W> {
         Ok(())
     }
 
-    fn engine_event(&mut self, event: EngineEvent) -> Result<(), Error> {
+    pub(crate) fn engine_event(&mut self, event: EngineEvent) -> Result<(), Error> {
         match event {
             // A frame of a hidden tab changes nothing on screen.
             EngineEvent::Painted(view, changed) if self.view() == Some(view) => {
@@ -859,7 +921,10 @@ impl<W: Window> App<W> {
                 });
             }
             EngineEvent::Painted(..) => {}
+            EngineEvent::Report(view, kind, value, text) => self.engine_report(view, kind, value, text)?,
+            EngineEvent::Saved(number, written) => self.page_written(number, written),
             EngineEvent::Changed(view) => {
+                self.remember(view);
                 self.check_failure(view);
                 self.dirty = true;
             }
@@ -951,7 +1016,8 @@ impl<W: Window> App<W> {
             .map(|tab| {
                 let state = self.engine.view(tab.view);
                 let title = match state {
-                    _ if tab.settings => "Settings",
+                    _ if tab.page.is_some() => tab.page.map_or("", Own::title),
+                    _ if !tab.used && self.private => "New private tab",
                     _ if !tab.used => "New tab",
                     Some(state) if state.failure.is_some() => address::show(&state.url, None).host,
                     Some(state) if !state.title.is_empty() => &state.title,
@@ -960,11 +1026,32 @@ impl<W: Window> App<W> {
                 };
                 title_bar::Label {
                     title: title.to_owned(),
-                    loading: !tab.settings && state.is_some_and(|state| state.is_loading),
-                    settings: tab.settings,
-                    icon: state
-                        .filter(|state| tab.used && !tab.settings && state.failure.is_none())
-                        .and_then(|state| state.icon.clone()),
+                    loading: tab.page.is_none() && state.is_some_and(|state| state.is_loading),
+                    own: tab.page.and_then(Own::icon).filter(|&icon| icon != "download"),
+                    pinned: tab.pinned,
+                    playing: state.is_some_and(|state| state.playing),
+                    muted: state.is_some_and(|state| state.muted),
+                    icon: match tab.page {
+                        None if self.private && !tab.used => Some(crate::glyphs::pixels(
+                            &crate::glyphs::MASK,
+                            wire::ICON_SIDE,
+                            self.theme.text,
+                        )),
+                        Some(Own::Bookmarks) => Some(crate::glyphs::pixels(
+                            &crate::glyphs::STAR,
+                            wire::ICON_SIDE,
+                            self.theme.text,
+                        )),
+                        Some(Own::Downloads) => Some(crate::glyphs::pixels(
+                            &crate::glyphs::DOWNLOAD,
+                            wire::ICON_SIDE,
+                            self.theme.text,
+                        )),
+                        Some(_) => None,
+                        None => state
+                            .filter(|state| tab.used && state.failure.is_none())
+                            .and_then(|state| state.icon.clone()),
+                    },
                 }
             })
             .collect()
@@ -980,20 +1067,17 @@ impl<W: Window> App<W> {
         }
         if self.canvas.len() != width as usize * height as usize
             || self.cover() != PageCover::None
+            || self.has_overlay()
             || self.menu.is_some()
             || self.downloads.open
+            || self.list_open()
         {
             return false;
         }
         let Some(view) = self.view().and_then(|id| self.engine.view(id)) else {
             return false;
         };
-        // The progress line and the link under the pointer are drawn over the page.
-        let Some(frame) = view
-            .frame
-            .as_ref()
-            .filter(|_| !view.is_loading && view.hovered_link.is_none())
-        else {
+        let Some(frame) = view.frame.as_ref() else {
             return false;
         };
         frame.blit_part(
@@ -1003,6 +1087,23 @@ impl<W: Window> App<W> {
             (page.w, page.h),
             changed,
         );
+        // They lie over the page and are opaque: drawn again, they are whole where the page was drawn anew.
+        if self.page_full_screen.is_none() {
+            let progress = if view.is_loading { view.step.percent() } else { 0 };
+            chrome::draw_page_notes(
+                &mut Painter::new(&mut self.canvas, width, height),
+                self.theme,
+                &self.layout,
+                progress,
+                view.hovered_link.as_deref(),
+                self.invalid_address,
+            );
+            // A frame can move the progress line on, also outside of what changed on the page.
+            if progress > 0 {
+                let line = [page.x, page.y, page.w, theme::TAB_MARK];
+                self.window.present_rect(&self.canvas, width, height, line);
+            }
+        }
         let [x, y, w, h] = changed;
         let right = x.saturating_add(w).min(page.w);
         let bottom = y.saturating_add(h).min(page.h);
@@ -1039,10 +1140,13 @@ impl<W: Window> App<W> {
             .map(|label| TabLabel {
                 title: &label.title,
                 loading: label.loading,
-                settings: label.settings,
+                own: label.own,
             })
             .collect();
-        let used = self.tabs.active().is_some_and(|tab| tab.used && !tab.settings);
+        let used = self
+            .tabs
+            .active()
+            .is_some_and(|tab| tab.used && tab.page.is_none());
         let title = tabs
             .get(self.tabs.active_index())
             .map_or("", |tab| tab.title)
@@ -1059,12 +1163,14 @@ impl<W: Window> App<W> {
             failure: view.and_then(|view| view.failure),
             editing: self.editing.as_ref(),
             invalid_address: self.invalid_address,
-            menu_open: self.downloads.open || self.main_menu_open(),
+            menu_open: self.main_menu_open(),
+            downloads_open: self.downloads.open,
             downloading: self.downloads.jobs.running_percent(),
-            settings: self.settings,
+            star: self.star_area(),
+            starred: self.starred(),
         };
         let progress = view
-            .filter(|view| view.is_loading && cover != PageCover::Settings)
+            .filter(|view| view.is_loading && cover != PageCover::Own)
             .map_or(0, |view| view.step.percent());
         let link = view
             .and_then(|view| view.hovered_link.as_deref())
@@ -1076,8 +1182,17 @@ impl<W: Window> App<W> {
             chrome.draw_bars(&mut painter);
             chrome.draw_over_page(&mut painter, cover, progress, link);
             self.draw_find(&mut painter, &chrome);
+            self.draw_bookmarks_bar(&mut painter);
+            if cover == PageCover::NewTab {
+                self.draw_new_tab(&mut painter);
+            } else if cover == PageCover::Empty && self.private {
+                self.draw_private(&mut painter);
+            }
+            self.draw_own_page(&mut painter);
             self.draw_title_bar(&mut painter, &labels);
         }
+        self.draw_tab_list(&mut painter, &labels);
+        self.draw_more(&mut painter);
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);
         }
@@ -1104,31 +1219,6 @@ impl<W: Window> App<W> {
             self.title = title;
         }
         self.update_menus();
-    }
-}
-
-/// Sleeps until one of the descriptors can be read, or for `longest` at most.
-fn wait(descriptors: &[i32], longest: Option<std::time::Duration>) -> std::io::Result<()> {
-    let mut polled: Vec<libc::pollfd> = descriptors
-        .iter()
-        .filter(|&&fd| fd >= 0)
-        .map(|&fd| libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        })
-        .collect();
-    // Rounded up, so that the time has passed on waking.
-    let timeout = longest.map_or(-1, |time| {
-        time.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-    });
-    // SAFETY: `polled` holds the number of entries given.
-    let result = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, timeout) };
-    match result {
-        -1 if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted => {
-            Err(std::io::Error::last_os_error())
-        }
-        _ => Ok(()),
     }
 }
 
