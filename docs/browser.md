@@ -834,12 +834,20 @@ software build except the pointer; with Zink and GPU painting the same page diff
 rounded corners and in text. With the host's GPU process killed or stopped in the middle of an animated page, the
 page stopped, and Reload drew it in software while the GPU was still stopped.
 
+Checked again 2027-01-01 with the windows and tabs of that day (ARM64 QEMU, MeoOS `a38b9066` with the title bar's
+pinned tabs, Venus on KosmicKrisp): Settings > Performance > "Use graphics card" made the next start draw with
+`--gpu-paint`, `lara-web`'s check passed (`zink Vulkan 1.4`), and three windows, one of them private, and a playing
+video drew without falling back. Exercised: Zink compositing and Skia painting on the GPU in every web process. Not
+exercised: a real GPU or Intel's driver, the fallbacks when the GPU fails or hangs, frames shared without a copy;
+video was decoded on the CPU, and the window itself (bars, menus, lists) is always drawn on the CPU.
+
 The frame is still read back through the CPU into shared memory. Not tried: Intel ANV on the PC, the GBM
 platform.
 
 ## Not done
 
-- Sound and video on the PC and on x86-64 (tested in ARM64 QEMU only, below).
+- Anything on x86-64 or on the PC: the pages, windows, tabs and downloads of 2027-01-01 were tested in ARM64 QEMU
+  only.
 - Passwords, permissions (camera, location, notifications), blocking, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.

@@ -1,6 +1,9 @@
 //! Downloads: the engine fetches and writes, the browser shows how far each one is and stops or retries it.
 
-use browser_core::downloads::{self, Action, Job, Jobs, List};
+use std::collections::HashMap;
+use std::time::Instant;
+
+use browser_core::downloads::{self, Action, Job, Jobs, List, Status};
 use browser_core::event::Button;
 
 use super::{App, Error};
@@ -11,6 +14,8 @@ pub struct Downloads {
     pub jobs: Jobs,
     /// The list is shown.
     pub open: bool,
+    /// For each running download: when its speed was last taken, and how much had come.
+    samples: HashMap<u64, (Instant, u64, Option<u64>)>,
 }
 
 impl<W: Window> App<W> {
@@ -82,7 +87,24 @@ impl<W: Window> App<W> {
         self.engine.save(view, &url)
     }
 
-    pub(super) fn download_changed(&mut self, job: Job) {
+    /// Sets the job's speed from what came since a second or more ago, for the time left.
+    fn measure(&mut self, job: &mut Job) {
+        if job.status != Status::Running {
+            self.downloads.samples.remove(&job.id);
+            return;
+        }
+        let now = Instant::now();
+        let sample = self.downloads.samples.entry(job.id).or_insert((now, job.received, None));
+        let passed = now.duration_since(sample.0).as_millis() as u64;
+        if passed >= 1000 {
+            let rate = job.received.saturating_sub(sample.1) * 1000 / passed;
+            *sample = (now, job.received, Some(rate));
+        }
+        job.bytes_per_second = sample.2;
+    }
+
+    pub(super) fn download_changed(&mut self, mut job: Job) {
+        self.measure(&mut job);
         let first = self.downloads.jobs.is_empty();
         self.downloads.jobs.update(job);
         // The button in the toolbar appears with the first download.
