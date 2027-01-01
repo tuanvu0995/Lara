@@ -37,7 +37,7 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
 | `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
 | `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), sign-in forms (`logins.c`), `main.c` |
-| `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as `tools/c3pkg.py` reads it |
+| `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as the SDK's `sdk/tools/c3pkg.py` reads it |
 
 ## Protocol between `lara` and `lara-web`
 
@@ -547,7 +547,7 @@ Lara keeps no password. KeyApp, the system's encrypted vault, does (MeoOS docs/k
 Lara asks it to save one login or to give one back, and the user answers in a window of KeyApp that Lara does not
 draw or control. The system takes such a question only from the main program of a vendor-signed package, with the
 focus and after a click or key press: one press for one save, a fresh unused one for a fill. Lara uses the calls of
-`include/keyapp.h` directly (`platform/senos_system.rs`): `meokit::keyapp` needs the toolkit's window, which Lara
+`sdk/include/keyapp.h` directly (`platform/senos_system.rs`): `meokit::keyapp` needs the toolkit's window, which Lara
 does not use. The X11 build has no passwords.
 
 **Saving.** The user sends a sign-in form (Enter in a field, or a click on a button, with a password filled in).
@@ -695,7 +695,7 @@ window.
   disk and ends with the last of them. No history, closed tabs, site pictures, saved tabs or search suggestions come
   from it. Bookmarks can be added; downloaded files stay.
 - **Pinned tabs**: narrow, first, without a close button; kept in `pinned` and opened at every start. They need a
-  MeoOS whose title bar widget has `Tab::pinned` (`rust/meokit/src/titletabs.rs`).
+  MeoOS whose title bar widget has `Tab::pinned` (`sdk/rust/meokit/src/titletabs.rs`).
 - **Duplicate** loads the same address in a new tab beside (the history of the tab is not copied). **Reopen closed
   tab** (Ctrl+Shift+T) keeps the last 25 of this run. **Mute** silences a page; a tab that sounds shows a speaker.
 - **Search tabs** (the strip's arrow, or Ctrl+Shift+A): a list with a search field over titles and addresses.
@@ -744,7 +744,7 @@ what is under the pointer. It does not look inside closed shadow roots.
   over the strip changes tab. Pages that ask for a new tab get one. Closing the last tab closes the window.
 - **Tabs in the title bar** (MeoOS, interface 5 and later): the window is made with `WIN_F_TITLE_TABS`
   (`C3_win_create_ex`) and the tabs sit in the 26 px title bar beside the window buttons instead of in a strip of
-  their own; the system's widget `rust/meokit/src/titletabs.rs` (included by path) lays them out, moves them when
+  their own; the system's widget `sdk/rust/meokit/src/titletabs.rs` (included by path) lays them out, moves them when
   dragged and draws them; `app/title_bar.rs` feeds it the pointer and does what it asks (select, close, new, move).
   When they do not fit, an arrow opens Lara's own list of all tabs (216 px, the shown one ticked); a right click
   opens the tab menu. Lara tells the system how wide the strip is (`WIN_CTL` 18) so the rest of the bar still

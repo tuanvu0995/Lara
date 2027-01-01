@@ -1,4 +1,4 @@
-//! Compiles the system's drawing library (gui/) for
+//! Compiles the system's drawing library (the App SDK's gui/) for
 //! the machine the browser runs on. Only the C compiler and `ar` are called, so there is no build crate.
 
 use std::env;
@@ -6,6 +6,8 @@ use std::process::Command;
 
 /// The root of MeoOS, which carries Lara at lara/, seen from this crate.
 const ROOT: &str = "../../..";
+/// The MeoOS App SDK, MeoOS's submodule `sdk`: what apps link and include.
+const SDK: &str = "../../../sdk";
 const DRAWING: [&str; 3] = ["gui/gfx.c", "gui/gfx_fontdata.c", "gui/icons12.c"];
 /// What the library wants beside them, our own.
 const TABLES: &str = "src/scaled_fonts.c";
@@ -34,14 +36,14 @@ fn main() {
             "-fno-stack-protector",
             // The cross compiler brings no C library: the headers for third-party code of the tree serve.
             "-isystem",
-            "../../../include/libc",
+            "../../../sdk/include/libc",
         ]
     } else {
         &[]
     };
     let objects: Vec<String> = DRAWING
         .iter()
-        .map(|source| format!("{ROOT}/{source}"))
+        .map(|source| format!("{SDK}/{source}"))
         .chain([TABLES.to_owned()])
         .map(|path| {
             println!("cargo:rerun-if-changed={path}");
@@ -62,7 +64,7 @@ fn main() {
                 .args(cross_flags)
                 // gui/gfx.c includes kernel.h only for the standard types: the host tests' stand-in serves.
                 .arg(format!("-I{ROOT}/tests/host/stub"))
-                .arg(format!("-I{ROOT}/include")));
+                .arg(format!("-I{SDK}/include")));
             object
         })
         .collect();

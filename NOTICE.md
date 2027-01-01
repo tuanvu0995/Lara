@@ -21,7 +21,7 @@ Nothing else in this repository is third-party code. No H.264, H.265 or AAC sour
 | Mesa | 26.3.2 | MIT and others listed in its `docs/license.rst` and `licenses/` | Debian archive, `mesa_26.3.2.orig.tar.xz` (`tools/lara-mesa.sh`) |
 | the engine tree (GLib, GStreamer, libsoup and the other libraries WebKit loads) | Debian forky | each package's own, kept in its `usr/share/doc/<package>/copyright` | Debian packages unpacked by `tools/lara-engine.py` |
 | Rust crate `libc` | 0.2 | MIT or Apache 2.0 | crates.io |
-| MeoOS drawing library (`gui/gfx.c`, `gui/gfx_fontdata.c`, `gui/icons12.c`) | MeoOS checkout | MeoOS's licence (AGPL 3.0 or later) | compiled from the MeoOS checkout around Lara by `rust/browser/build.rs` |
+| MeoOS App SDK: the drawing library (`gui/gfx.c`, `gui/gfx_fontdata.c`, `gui/icons12.c`, headers) and `rust/meokit/src/{titletabs,theme_tokens,tz}.rs` | the SDK MeoOS pins at `sdk/` | MIT; the font's glyphs SIL OFL 1.1; the MeoOS logo in the icon table is not under MIT (the SDK's `NOTICE.md`) | compiled from `sdk/` of the MeoOS checkout around Lara by `rust/browser/build.rs` |
 
 The packages built for MeoOS carry these notices: WebKit's `debian/copyright` in
 `share/doc/wpewebkit/copyright`, Mesa's licences in `share/doc/mesa/copyright`, and each Debian package's
@@ -29,9 +29,6 @@ The packages built for MeoOS carry these notices: WebKit's `debian/copyright` in
 
 EasyList and EasyPrivacy (<https://easylist.to>, GPL-3.0-or-later or CC BY-SA 3.0 or later) are not in this
 repository or in any package: Lara downloads them to the user's machine when the user turns blocking on.
-
-Because the window links MeoOS's drawing library, a built `lara` program as a whole is under the terms of the
-AGPL 3.0 or later; Lara's sources stay under the LGPL.
 
 ## Our changes
 

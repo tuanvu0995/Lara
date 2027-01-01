@@ -1,7 +1,7 @@
 #!/bin/sh
 # Makes MeoOS's two packages of the browser (docs/browser.md, "Packages"): `webkit`, the engine as a shared library
 # of the vendor, and `lara`, the app that depends on it. Runs where the signing key is; nothing else is needed but
-# python3 and MeoOS's tools/c3pkg.py (one that takes PNG icons: MeoOS with ABI 11 or later).
+# python3 and MeoOS's sdk/tools/c3pkg.py (one that takes PNG icons: MeoOS with ABI 11 or later).
 #
 #   tools/lara-packages.sh <c3pkg.py> <vendor key> aarch64|x86_64 <library tree> <app.elf> <lara-web> <out dir>
 #

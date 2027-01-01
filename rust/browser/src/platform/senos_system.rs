@@ -101,7 +101,7 @@ const TABLE_MAX: c_long = 1 << 20;
 
 /// The system's zone table reader (needs only `core`).
 #[allow(dead_code, clippy::all)]
-#[path = "../../../../../rust/meokit/src/tz.rs"]
+#[path = "../../../../../sdk/rust/meokit/src/tz.rs"]
 mod tz;
 
 /// `struct c3_file_pick`.

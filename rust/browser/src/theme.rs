@@ -2,7 +2,7 @@
 //! include/uitheme.h: the same one the toolkit uses, so no color or size is written here.
 
 #[rustfmt::skip] // generated, and not ours to format
-#[path = "../../../../rust/meokit/src/theme_tokens.rs"]
+#[path = "../../../../sdk/rust/meokit/src/theme_tokens.rs"]
 mod tokens;
 
 use browser_core::layout::Metrics;
