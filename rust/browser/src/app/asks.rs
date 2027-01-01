@@ -39,6 +39,8 @@ pub(super) enum Purpose {
     },
     NewFolder,
     Clear,
+    /// The hosts whose tabs never sleep.
+    NeverSleep,
     /// Something to tell, with nothing to decide.
     Note,
 }
@@ -245,6 +247,10 @@ impl<W: Window> App<W> {
                 Pending::List(Box::new(list), request)
             }
             wire::ASK_FILE => return self.ask_file(view, request, text),
+            wire::ASK_NOTIFY => match self.ask_notifications(view, request, page)? {
+                Some(form) => Pending::Form(Box::new(form)),
+                None => return Ok(()),
+            },
             _ => return Ok(()),
         };
         self.more.asks.pages.insert(view, pending);
@@ -254,6 +260,19 @@ impl<W: Window> App<W> {
         }
         self.dirty = true;
         Ok(())
+    }
+
+    /// Whether the view's page waits to be told about notifications.
+    pub(super) fn asking_to_notify(&self, view: u64) -> bool {
+        matches!(
+            self.more.asks.pages.get(&view),
+            Some(Pending::Form(form)) if matches!(form.purpose, Purpose::Page { kind: wire::ASK_NOTIFY, .. })
+        )
+    }
+
+    /// Whether the view's page waits for an answer.
+    pub(super) fn asking(&self, view: u64) -> bool {
+        self.more.asks.pages.contains_key(&view)
     }
 
     pub(super) fn ask_gone(&mut self, view: u64, request: i32) {
@@ -387,6 +406,13 @@ impl<W: Window> App<W> {
                 let field = self.layout.address;
                 ((field.x + field.w - width).max(0), field.y + field.h + 4)
             }
+            Purpose::Page {
+                kind: wire::ASK_NOTIFY,
+                ..
+            } => {
+                let field = self.layout.address;
+                ((field.x - 3).max(0), field.y + field.h + 2)
+            }
             Purpose::Page { kind, .. } if *kind != wire::ASK_AUTH => ((window_w - width) / 2, page.y - 2),
             _ => ((window_w - width) / 2, page.y + 16),
         };
@@ -460,6 +486,10 @@ impl<W: Window> App<W> {
                     _ => String::new(),
                 };
                 self.engine.answer(view, request, accepted, -1, &answer)?;
+                // Allowed by the button or by Enter. Escape keeps nothing.
+                if kind == wire::ASK_NOTIFY && accepted {
+                    self.notifications_answered(view, true)?;
+                }
             }
             Purpose::Bookmark { url } => {
                 if accepted {
@@ -472,7 +502,8 @@ impl<W: Window> App<W> {
                 self.save_marks();
             }
             Purpose::Clear if accepted => self.clear_data()?,
-            Purpose::NewFolder | Purpose::Clear | Purpose::Note => {}
+            Purpose::NeverSleep if accepted => self.set_never_sleep(&text(0))?,
+            Purpose::NewFolder | Purpose::Clear | Purpose::NeverSleep | Purpose::Note => {}
         }
         Ok(())
     }
@@ -485,9 +516,20 @@ impl<W: Window> App<W> {
         if index + 1 == form.buttons.len() {
             return self.close_box(true);
         }
+        let refused = match form.purpose {
+            Purpose::Page {
+                view,
+                kind: wire::ASK_NOTIFY,
+                ..
+            } => Some(view),
+            _ => None,
+        };
         if let Purpose::Bookmark { url } = &form.purpose {
             let url = url.clone();
             self.more.marks.remove(&url);
+        }
+        if let Some(view) = refused {
+            self.notifications_answered(view, false)?;
         }
         self.close_box(false)
     }
@@ -688,8 +730,19 @@ impl<W: Window> App<W> {
         let cells = (sheet.title.w / gfx::advance(BOLD)) as usize;
         let title = browser_core::text::fit(&form.title, cells);
         painter.text(BOLD, sheet.title.x, sheet.title.y, sheet.title.h, &title, t.text);
+        let bell = matches!(
+            form.purpose,
+            Purpose::Page {
+                kind: wire::ASK_NOTIFY,
+                ..
+            }
+        );
         for (area, line) in sheet.lines.iter().zip(form.lines()) {
-            painter.text(BODY, area.x, area.y, area.h, &line, t.text);
+            let indent = if bell { 20 } else { 0 };
+            if bell {
+                painter.icon("bell", Rect { w: 12, ..*area }, t.text);
+            }
+            painter.text(BODY, area.x + indent, area.y, area.h, &line, t.text);
         }
         for (label, name) in sheet.labels.iter().zip(&form.names) {
             painter.text(BODY, label.x, label.y, label.h, name, t.text);

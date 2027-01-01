@@ -22,6 +22,7 @@ const ZOOM_STEPS: [u32; 12] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250
 
 mod asks;
 mod bar;
+mod blocking;
 mod clipboard;
 mod downloads;
 mod downloads_page;
@@ -31,17 +32,22 @@ mod menus;
 mod more;
 mod newtab;
 mod own_pages;
+mod passwords;
 pub mod settings;
 mod shared;
+mod sites;
+mod sleep;
 mod suggest;
 mod tab_ops;
 mod title_bar;
 mod top_menus;
 mod window;
 
+use browser_core::logins::Logins;
 use browser_core::menu::Menu;
 use browser_core::search;
 use browser_core::settings::Settings;
+use browser_core::sites::Sites;
 use browser_core::wire;
 use clipboard::{Edit, Reader};
 use own_pages::Own;
@@ -60,11 +66,13 @@ pub struct Want {
 
 type Error = Box<dyn std::error::Error>;
 
-#[derive(Default)]
 struct Tab {
     view: u64,
     /// Something was loaded into it.
     used: bool,
+    /// When it was last in front, and whether its page was given up since.
+    seen: Instant,
+    asleep: bool,
     /// Narrow, first in the strip, without a close button.
     pinned: bool,
     /// The page of the browser itself that it shows in place of a site.
@@ -75,6 +83,22 @@ struct Tab {
     load_started: Option<Instant>,
     /// The URL that failed and why, once it has been found out.
     failed: Option<(String, Option<Reason>)>,
+}
+
+impl Default for Tab {
+    fn default() -> Self {
+        Self {
+            view: 0,
+            used: false,
+            seen: Instant::now(),
+            asleep: false,
+            pinned: false,
+            page: None,
+            recorded: String::new(),
+            load_started: None,
+            failed: None,
+        }
+    }
 }
 
 pub struct App<W: Window> {
@@ -127,6 +151,10 @@ pub struct App<W: Window> {
     shared_changed: bool,
     gained_focus: bool,
     closed: Vec<Closed>,
+    sites: Sites,
+    /// The accounts saved in KeyApp by name, and the sites never asked about.
+    logins: Logins,
+    blocking: blocking::Blocking,
     /// What the lines of the top bar's menus do, as last given to the system.
     menu_actions: Vec<Option<top_menus::Action>>,
     /// Questions of pages, suggestions, history, bookmarks, tooltips and the pointer (`more.rs`).
@@ -185,6 +213,9 @@ impl<W: Window> App<W> {
             shared_changed: false,
             gained_focus: false,
             closed: Vec::new(),
+            sites: Sites::default(),
+            logins: Logins::default(),
+            blocking: blocking::Blocking::default(),
             menu_actions: Vec::new(),
             more: more::More::default(),
             dirty: true,
@@ -310,6 +341,8 @@ impl<W: Window> App<W> {
         };
         self.close_popups();
         if previous != Some(view) {
+            self.left_front(previous);
+            self.wake_front()?;
             self.close_find(previous)?;
             if let Some(previous) = previous.filter(|&id| self.engine.view(id).is_some()) {
                 self.engine.hide(previous)?;
@@ -320,6 +353,7 @@ impl<W: Window> App<W> {
             self.invalid_address = false;
             self.held = None;
             self.more.asks.own = None;
+            self.more.panel = None;
         }
         self.engine
             .set_focus(view, self.focused && self.editing.is_none())
@@ -350,6 +384,7 @@ impl<W: Window> App<W> {
             self.shared_changed = true;
         }
         self.forget_asks(tab.view);
+        self.more.refused.remove(&tab.view);
         self.engine.destroy_view(tab.view)?;
         Ok(Some(tab.view))
     }
@@ -373,6 +408,8 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         tab.used = true;
+        tab.asleep = false;
+        self.more.refused.remove(&tab.view);
         let was_own = tab.page.take().is_some();
         // Asked for again: what was found out about an earlier try no longer holds.
         tab.failed = None;
@@ -423,7 +460,8 @@ impl<W: Window> App<W> {
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.view == view) else {
             return Ok(());
         };
-        if !tab.used {
+        // A sleeping tab's page is loaded anew when it is shown.
+        if !tab.used || tab.asleep {
             return Ok(());
         }
         tab.failed = None;
@@ -524,7 +562,7 @@ impl<W: Window> App<W> {
             return Ok(());
         }
         match event {
-            Event::FilePicked => {}
+            Event::FilePicked | Event::KeyApp { .. } => {}
             Event::Close => self.quit = true,
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
@@ -666,6 +704,9 @@ impl<W: Window> App<W> {
         let Some(view) = self.view() else {
             return Ok(());
         };
+        if button.is_some() {
+            self.more.passwords.acted = Some(Instant::now());
+        }
         // The numbers of protocol.h: the button that changed, and the modifier bits of the buttons held.
         let button = button.map_or(0, |button| match button {
             Button::Left => 1,
@@ -797,6 +838,9 @@ impl<W: Window> App<W> {
                         self.edit_page(Edit::Paste)?;
                     }
                     return Ok(());
+                }
+                if pressed {
+                    self.more.passwords.acted = Some(Instant::now());
                 }
                 let value = [
                     i32::from(pressed),
@@ -1166,6 +1210,7 @@ impl<W: Window> App<W> {
             menu_open: self.main_menu_open(),
             downloads_open: self.downloads.open,
             downloading: self.downloads.jobs.running_percent(),
+            marks: self.permission_mark().w,
             star: self.star_area(),
             starred: self.starred(),
         };
@@ -1183,6 +1228,7 @@ impl<W: Window> App<W> {
             chrome.draw_over_page(&mut painter, cover, progress, link);
             self.draw_find(&mut painter, &chrome);
             self.draw_bookmarks_bar(&mut painter);
+            self.draw_site_marks(&mut painter);
             if cover == PageCover::NewTab {
                 self.draw_new_tab(&mut painter);
             } else if cover == PageCover::Empty && self.private {

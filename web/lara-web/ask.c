@@ -37,6 +37,10 @@ static void ask_free(gpointer data)
             webkit_authentication_request_cancel(ask->object);
             g_object_unref(ask->object);
             break;
+        case LARA_ASK_NOTIFY:
+            webkit_permission_request_deny(ask->object);
+            g_object_unref(ask->object);
+            break;
         case LARA_ASK_FILE:
             webkit_file_chooser_request_cancel(ask->object);
             g_object_unref(ask->object);
@@ -157,6 +161,20 @@ static gboolean on_file_chooser(WebKitWebView *web, WebKitFileChooserRequest *re
     return TRUE;
 }
 
+/* ---- permissions ---- */
+
+/* Only notifications can be asked about: camera, microphone, location and the rest are refused. */
+static gboolean on_permission(WebKitWebView *web, WebKitPermissionRequest *request)
+{
+    if (!WEBKIT_IS_NOTIFICATION_PERMISSION_REQUEST(request)) {
+        webkit_permission_request_deny(request);
+        return TRUE;
+    }
+    struct ask *ask = ask_new(web, id_of(web), LARA_ASK_NOTIFY, g_object_ref(request));
+    lara_send(LARA_ASK, ask->view, LARA_ASK_NOTIFY, ask->request, 0, 0, NULL, -1);
+    return TRUE;
+}
+
 /* ---- the answer ---- */
 
 void lara_ask_answer(WebKitWebView *web, const struct lara_header *header, const char *text)
@@ -191,6 +209,11 @@ void lara_ask_answer(WebKitWebView *web, const struct lara_header *header, const
         g_clear_object(&ask->object);
         break;
     }
+    case LARA_ASK_NOTIFY:
+        if (accepted) webkit_permission_request_allow(ask->object);
+        else webkit_permission_request_deny(ask->object);
+        g_clear_object(&ask->object);
+        break;
     case LARA_ASK_FILE: {
         if (!accepted || !*text) break;
         const char *files[] = { text, NULL };
@@ -278,6 +301,7 @@ void lara_ask_attach(WebKitWebView *web, uint32_t id)
     g_signal_connect(web, "show-option-menu", G_CALLBACK(on_option_menu), NULL);
     g_signal_connect(web, "authenticate", G_CALLBACK(on_authenticate), NULL);
     g_signal_connect(web, "run-file-chooser", G_CALLBACK(on_file_chooser), NULL);
+    g_signal_connect(web, "permission-request", G_CALLBACK(on_permission), NULL);
     g_signal_connect(web, "load-changed", G_CALLBACK(on_load), NULL);
     g_signal_connect(web, "web-process-terminated", G_CALLBACK(on_terminated), NULL);
 }

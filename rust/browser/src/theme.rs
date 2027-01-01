@@ -2,7 +2,7 @@
 //! include/uitheme.h: the same one the toolkit uses, so no color or size is written here.
 
 #[rustfmt::skip] // generated, and not ours to format
-#[path = "../../../../rust/meokit/src/theme_tokens.rs"]
+#[path = "../../../../sdk/rust/meokit/src/theme_tokens.rs"]
 mod tokens;
 
 use browser_core::layout::Metrics;
@@ -10,6 +10,7 @@ use browser_core::menu;
 
 pub use tokens::{
     DS_BTN_PAD as BUTTON_PAD, DS_CARET_W as CARET_W, DS_CTRL_H as CONTROL_H, DS_FOCUS_RING as FOCUS_RING,
+    DS_GREEN as GREEN,
     DS_MENU_PAD_Y as MENU_PAD_Y, DS_MENU_ROW_H as MENU_ROW_H, DS_PINK as PINK, DS_RADIUS as RADIUS,
     DS_SP2 as SP2, DS_SP3 as SP3, DS_SP4 as SP4, DS_STATUS_H as STATUS_H, DS_TAB_MARK as TAB_MARK,
     DS_TEAL as TEAL,

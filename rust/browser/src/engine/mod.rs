@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use browser_core::address::Failure;
 use browser_core::downloads::{Job, Status};
+use browser_core::logins::Secret;
 use browser_core::progress::Step;
 use browser_core::wire::{self, Command, Message, report};
 
@@ -46,6 +47,8 @@ pub struct View {
     pub found: Option<u32>,
     pub playing: bool,
     pub muted: bool,
+    /// How many loads have begun: a question about a page is over when this moves.
+    pub loads: u32,
 }
 
 /// What was right-clicked in a page.
@@ -216,11 +219,21 @@ impl Engine {
             let (width, height) = crate::platform::senos::screen_size();
             format!("{width}x{height}")
         };
+        // The sandbox does not let an app write /tmp, where WebKit compiles the block rules: its temporary files
+        // go into the app's own folder.
+        #[cfg(feature = "senos")]
+        let temporary = std::env::var("C3_APPDATA")
+            .ok()
+            .map(|data| format!("{data}/tmp"))
+            .filter(|folder| std::fs::create_dir_all(folder).is_ok());
         let mut env_entries: Vec<(&str, &str)> = Vec::new();
         #[cfg(feature = "senos")]
         {
             // With a screen WebKit takes its frames from lara-web's 60 Hz clock (web/lara-web/platform.c).
             env_entries.push(("LARA_SCREEN", &screen));
+            if let Some(folder) = &temporary {
+                env_entries.push(("TMPDIR", folder));
+            }
             env_entries.push(("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1"));
             env_entries.push(("GIGACAGE_ENABLED", "0"));
             if use_gpu {
@@ -321,13 +334,17 @@ impl Engine {
                         events.push(EngineEvent::Painted(id, changed));
                     }
                 }
-                report::ASK..=report::SUGGESTIONS => {
+                report::ASK..=report::SUGGESTIONS | report::NOTIFICATION..=report::LOGIN_CHECKED => {
+                    let secret = message.kind == report::LOGIN_SENT;
                     events.push(EngineEvent::Report(
                         id,
                         message.kind,
                         message.value,
                         text_of(message.text),
                     ));
+                    if secret {
+                        running.socket.wipe_received();
+                    }
                 }
                 _ => apply(&mut self.views, id, &message, &mut events),
             }
@@ -539,7 +556,22 @@ impl Engine {
     }
 
     pub fn mute(&mut self, view: u64, muted: bool) -> Result<(), Error> {
+        // A sleeping page says nothing back; the engine keeps this for its next one.
+        if let Some(state) = self.views.get_mut(&view) {
+            state.muted = muted;
+        }
         self.send(Command::Mute, view, [i32::from(muted), 0, 0, 0], "")
+    }
+
+    /// Fills the sign-in form that the view last offered, if its document is still of `origin`.
+    pub fn login_fill(&mut self, view: u64, origin: &str, account: &str, password: &str) -> Result<(), Error> {
+        let text = Secret::new(&format!("{origin}\n{account}\n{password}"));
+        self.send(Command::LoginFill, view, [0; 4], text.as_str())
+    }
+
+    /// Asks whether the view still shows a password field.
+    pub fn login_check(&mut self, view: u64) -> Result<(), Error> {
+        self.send(Command::LoginCheck, view, [0; 4], "")
     }
 
     /// Writes the view's page into the file at `path`; `EngineEvent::Saved` says when.
@@ -553,6 +585,48 @@ impl Engine {
 
     pub fn resume_download(&mut self, id: u64) -> Result<(), Error> {
         self.send(Command::Resume, 0, [id as i32, 0, 0, 0], "")
+    }
+
+    /// What hosts may do by themselves: lines `host TAB popups TAB autoplay TAB notifications`.
+    pub fn policy(&mut self, table: &str) -> Result<(), Error> {
+        self.send(Command::Policy, 0, [0; 4], table)
+    }
+
+    /// Asks to give up a view's page; `report::SLEPT` answers, and `wake` loads it again.
+    pub fn sleep(&mut self, view: u64) -> Result<(), Error> {
+        self.send(Command::Sleep, view, [0; 4], "")
+    }
+
+    /// The view's page is given up: nothing of it is shown or heard any more.
+    pub fn slept(&mut self, view: u64) {
+        if let Some(state) = self.views.get_mut(&view) {
+            state.frame = None;
+            state.playing = false;
+        }
+        self.held.retain(|&(id, _)| id != view);
+    }
+
+    pub fn wake(&mut self, view: u64, size: (i32, i32)) -> Result<(), Error> {
+        self.send(Command::Wake, view, [size.0, size.1, 0, 0], "")
+    }
+
+    /// Blocking on or off; `changed`: the rules in `rules` are new.
+    pub fn filter(&mut self, on: bool, changed: bool, rules: &str) -> Result<(), Error> {
+        self.send(
+            Command::Filter,
+            0,
+            [i32::from(on), i32::from(changed), 0, 0],
+            rules,
+        )
+    }
+
+    /// Writes what is at the https address `url` into `path`; `report::FETCHED` says when.
+    pub fn fetch(&mut self, serial: i32, url: &str, path: &str) -> Result<(), Error> {
+        self.send(Command::Fetch, 0, [serial, 0, 0, 0], &format!("{url}\n{path}"))
+    }
+
+    pub fn clear_site(&mut self, host: &str) -> Result<(), Error> {
+        self.send(Command::ClearSite, 0, [0; 4], host)
     }
 
     /// Forgets cookies, site data and caches.
@@ -663,6 +737,7 @@ fn apply(views: &mut HashMap<u64, View>, id: u64, message: &Message<'_>, events:
                     match first {
                         0 => view.step = Step::Idle,
                         1 => {
+                            view.loads = view.loads.wrapping_add(1);
                             view.step = Step::Started;
                             view.hovered_link = None;
                             view.failure = None;

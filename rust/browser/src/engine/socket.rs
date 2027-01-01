@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
+use browser_core::logins::wipe_bytes;
 use browser_core::wire::MESSAGE_MAX;
 
 /// Room for the ancillary data of one descriptor, aligned as `cmsghdr` needs it.
@@ -71,9 +72,17 @@ impl Socket {
                     _ => Err(error),
                 };
             }
-            self.outbox.pop_front();
+            // A packet may hold a password or the clipboard: nothing of it is left behind.
+            if let Some(mut packet) = self.outbox.pop_front() {
+                wipe_bytes(&mut packet);
+            }
         }
         Ok(())
+    }
+
+    /// Clears the packet that `receive` last gave, for one that held a password.
+    pub fn wipe_received(&mut self) {
+        wipe_bytes(&mut self.packet);
     }
 
     /// The next packet that has arrived, without waiting. An error means that the engine is gone.

@@ -7,9 +7,12 @@ use std::time::Instant;
 use browser_core::bookmarks::Bookmarks;
 use browser_core::downloads::Jobs;
 use browser_core::history::History;
+use browser_core::logins::Logins;
 use browser_core::settings::Settings;
+use browser_core::sites::Sites;
 
 use super::App;
+use super::blocking::Blocking;
 use crate::engine::Engine;
 use crate::platform::Window;
 
@@ -38,6 +41,9 @@ pub struct Shared {
     pub closed: Vec<Closed>,
     /// The number of the last question to a search engine.
     pub serial: i32,
+    pub sites: Sites,
+    pub logins: Logins,
+    pub blocking: Blocking,
 }
 
 impl Shared {
@@ -62,5 +68,8 @@ impl<W: Window> App<W> {
         swap(&mut self.downloads.jobs, &mut shared.jobs);
         swap(&mut self.closed, &mut shared.closed);
         swap(&mut self.more.suggest.serial, &mut shared.serial);
+        swap(&mut self.sites, &mut shared.sites);
+        swap(&mut self.logins, &mut shared.logins);
+        swap(&mut self.blocking, &mut shared.blocking);
     }
 }

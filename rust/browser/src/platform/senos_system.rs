@@ -1,10 +1,89 @@
-//! The parts of MeoOS that only a few features use: the system's file chooser (include/filepick.h) and the
-//! time zone for the dates of the history (include/tz.h).
+//! The parts of MeoOS that only a few features use: the system's file chooser (include/filepick.h), web
+//! passwords through KeyApp (include/keyapp.h) and the time zone for the dates of the history (include/tz.h).
 
 use std::ffi::{c_char, c_long};
 use std::os::fd::{FromRawFd, IntoRawFd, OwnedFd};
 
+use browser_core::logins::{Secret, wipe_bytes};
+
 use super::call;
+
+const KEYAPP_ASK: c_long = 0x10B6;
+const KEYAPP_TAKE: c_long = 0x10B7;
+pub const KEYAPP_SAVE: u32 = 1;
+pub const KEYAPP_FILL: u32 = 2;
+/// `KEYAPP_ORIGIN_MAX` and `KEYAPP_SECRET_MAX`.
+const ORIGIN_SIZE: usize = 256;
+const SECRET_SIZE: usize = 256;
+
+/// `struct c3_keyapp_ask`.
+#[repr(C)]
+struct Ask {
+    size: u32,
+    kind: u32,
+    origin: [u8; ORIGIN_SIZE],
+    account: [u8; SECRET_SIZE],
+    secret: [u8; SECRET_SIZE],
+}
+
+/// `struct c3_keyapp_result`.
+#[repr(C)]
+struct Answer {
+    size: u32,
+    result: u32,
+    account: [u8; SECRET_SIZE],
+    secret: [u8; SECRET_SIZE],
+}
+
+/// `text` with its NUL in `field`; false where it does not fit whole.
+fn put(field: &mut [u8], text: &str) -> bool {
+    let fits = text.len() < field.len() && !text.bytes().any(|b| b == 0);
+    if fits {
+        field[..text.len()].copy_from_slice(text.as_bytes());
+    }
+    fits
+}
+
+fn text_of(field: &[u8]) -> &str {
+    let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+    std::str::from_utf8(&field[..end]).unwrap_or("")
+}
+
+/// Puts a question to KeyApp over the window `win`: its number, or `None` when the system refused (not the
+/// moment, one already waiting, or not a package that may ask).
+pub fn ask_password(win: c_long, kind: u32, origin: &str, account: &str, password: &str) -> Option<i32> {
+    let mut ask = Ask {
+        size: size_of::<Ask>() as u32,
+        kind,
+        origin: [0; ORIGIN_SIZE],
+        account: [0; SECRET_SIZE],
+        secret: [0; SECRET_SIZE],
+    };
+    let fits = put(&mut ask.origin, origin) && put(&mut ask.account, account) && put(&mut ask.secret, password);
+    // SAFETY: A complete request, whose texts end in a NUL.
+    let request = fits.then(|| unsafe { call(KEYAPP_ASK, [win, (&raw const ask) as c_long, 0, 0, 0, 0]) });
+    wipe_bytes(&mut ask.secret);
+    request.filter(|&number| number > 0).map(|number| number as i32)
+}
+
+pub fn cancel_password(win: c_long, request: i32) {
+    // SAFETY: No request record cancels the one with this number.
+    unsafe { call(KEYAPP_ASK, [win, 0, request.into(), 0, 0, 0]) };
+}
+
+pub fn take_password(win: c_long) -> Option<(String, Secret)> {
+    let mut answer = Answer {
+        size: size_of::<Answer>() as u32,
+        result: 0,
+        account: [0; SECRET_SIZE],
+        secret: [0; SECRET_SIZE],
+    };
+    // SAFETY: A place for the answer.
+    let status = unsafe { call(KEYAPP_TAKE, [win, (&raw mut answer) as c_long, 0, 0, 0, 0]) };
+    let taken = (status == 0).then(|| (text_of(&answer.account).to_owned(), Secret::new(text_of(&answer.secret))));
+    wipe_bytes(&mut answer.secret);
+    taken
+}
 
 const FILE_PICK: c_long = 0x1140;
 const FILE_PICK_TAKE: c_long = 0x1141;
@@ -22,7 +101,7 @@ const TABLE_MAX: c_long = 1 << 20;
 
 /// The system's zone table reader (needs only `core`).
 #[allow(dead_code, clippy::all)]
-#[path = "../../../../../rust/meokit/src/tz.rs"]
+#[path = "../../../../../sdk/rust/meokit/src/tz.rs"]
 mod tz;
 
 /// `struct c3_file_pick`.

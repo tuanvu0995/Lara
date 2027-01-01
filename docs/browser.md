@@ -36,8 +36,8 @@ shared with `lara`. It needs WPE WebKit 2.54 or later (Debian forky: `libwpewebk
 | `rust/browser/src/engine/` | the connection to `lara-web`: the protocol, the views' state and the shared pictures |
 | `rust/browser/src/chrome.rs`, `popup.rs`, `gfx.rs`, `theme.rs` | drawing: tab strip, toolbar, views in place of a page, menus, with the system's drawing library and design tokens |
 | `rust/browser/src/platform/` | the `Window` trait, its X11 form (for development on Linux) and its MeoOS form |
-| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), `main.c` |
-| `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as `tools/c3pkg.py` reads it |
+| `web/lara-web/` | the engine process: `protocol.h`, the WPE platform (`platform.c`), the web views (`views.c`), what pages ask (`ask.c`), sign-in forms (`logins.c`), `main.c` |
+| `rust/browser/lara.png` | the app icon: one drawing for each of the sizes 16, 24, 32, 48 and 96, side by side, as the SDK's `sdk/tools/c3pkg.py` reads it |
 
 ## Protocol between `lara` and `lara-web`
 
@@ -69,6 +69,11 @@ neither side waits for the other.
 | `UNFULLSCREEN` | the window left full screen: the page leaves it too |
 | `FOLDER` | the answer to `WHERE`: may a download go to the Downloads folder |
 | `THEME` | the system's look: pages see `prefers-color-scheme` dark or light |
+| `POLICY` | per host: may it open windows and play sound by itself, and may it post notifications |
+| `CLEAR_SITE` | forget one host's cookies and site data |
+| `SLEEP`, `WAKE` | give up a tab's page, load it again ([sleeping tabs](#sleeping-tabs)) |
+| `FILTER`, `FETCH` | the block rules, and fetching a block list ([tracker blocking](#blocking-trackers-and-ads), off by default) |
+| `LOGIN_FILL`, `LOGIN_CHECK` | fill the sign-in form last offered, if its document is of the origin given; is a password field still shown ([passwords](#passwords)) |
 
 | `lara-web` sends | Meaning |
 |---|---|
@@ -91,6 +96,10 @@ neither side waits for the other.
 | `SUGGESTIONS` | what the search engine answered to `SUGGEST` |
 | `AUDIO` | the page plays sound, or is muted |
 | `SAVED` | the page of `SAVE_PAGE` was written, or not |
+| `NOTIFICATION` | a page posts a notification: title and text |
+| `FETCHED`, `FILTERED` | a block list was fetched; the block rules are in use |
+| `SLEPT` | the page of `SLEEP` is given up, or stays because something in it would be lost |
+| `LOGIN_FIELD`, `LOGIN_SENT`, `LOGIN_CHECKED` | a click in a sign-in field; a sign-in form the user sent; whether a password field is shown ([passwords](#passwords)) |
 
 Rules:
 
@@ -105,7 +114,8 @@ Rules:
 - **`lara-web` is not trusted by `lara`** more than a web page deserves: sizes are checked against the file's size
   before it is mapped, texts are cut to their limits, a view number that does not exist is ignored.
 - **Questions of a page** go to `lara` (`ASK`), which draws them and answers; see [Questions of a page](#questions-of-a-page).
-  Permissions (camera, location, notifications) are still refused by `lara-web`: **not done**, not decided against.
+  Of the permissions only notifications are asked about ([Sites](#what-sites-may-do)); camera, microphone, location
+  and the rest are refused by `lara-web`.
 
 ## User agent
 
@@ -488,11 +498,167 @@ sequenceDiagram
 | server's password (HTTP authentication) | "Sign in to host", name and password; kept by WebKit for the session only, never written | Sign in / Cancel |
 | `<select>` | the list over the field, going down from just under its top edge (up where there is more room), 200 px or wider | chooses / closes |
 | `<input type=file>` | the system's file chooser (`file_pick`, MeoOS include/filepick.h) | |
+| `Notification.requestPermission()` | "Show notifications?" with `Block` and `Allow`, under the address field, where a bell shows | Allow / refused, nothing kept |
 
 **File upload.** The system gives an app a descriptor of the chosen file, never its path, and WebKit wants paths.
 Lara copies the file, up to 1 GB, on a thread into `<data>/lara/uploads/<n>/<name>` and gives the page that path.
 The copies are removed when Lara closes and at the next start. One file at a time: a field that takes several gets one.
 On X11 there is no chooser and the field is refused.
+
+## What sites may do
+
+Choices are kept by host (not by port or scheme) in the file `sites`, one line `host TAB permission TAB choice`;
+the host `*` stands for all sites.
+
+| Permission | All sites | One host | Effect |
+|---|---|---|---|
+| Notifications | Ask (default), Block | Ask, Allow, Block | only `Allow` posts. `Ask` shows the box when the page asks |
+| Pop-ups | Block (default), Allow | Block, Allow | may the page open a tab without a click |
+| Autoplay sound | Block (default), Allow | Block, Allow | may video with sound start by itself (silent video always may) |
+
+- **The box of a site** opens from the lock (or the information or warning mark) at the start of the address field:
+  whether the connection is secure, the three permissions, and `Clear` for that host's cookies and site data.
+- **The bell** before the star: pink while a page waits for the answer; struck through and grey after the page was
+  refused. Both open the site's box.
+- **Settings > Sites** has the choices for all sites and lists the hosts with choices of their own (`Reset` forgets
+  all of a host's). Hosts that do not fit the window are not shown.
+- **A notification** goes to the system under Lara's name, with the page's title as title and `host: text` as the
+  text (MeoOS docs/notifications.md; at most 3 in 5 s). The manifest declares the `notifications` permission, so the
+  system asks the user for Lara itself before the first one. Clicking a notification does nothing in the page, and
+  its icon, actions and tag are ignored.
+- **A private window** refuses every request and posts nothing.
+- A new web process is told the allowed and refused origins, `https` and `http` on their usual ports, so that
+  `Notification.permission` of an allowed host reads `granted` also after a restart. A host on another port reads
+  `default` there until it asks again; the answer then comes from the kept choice without a box. WebKit shows a
+  refusal as `default` or `prompt` to a page that has not asked since it was loaded. A choice taken back while the
+  page is open changes what Lara posts at once, and what the page reads after it is loaded in a new process.
+- Pop-up choices hold at once; the autoplay choice from the next page load.
+- WebKit gives `Notification` only to secure pages (`https`); a page over `http` reads `denied`.
+- Camera and microphone have no rows: pages cannot use them in Lara yet.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`) with a local `https` server: the box, `Allow`, `Block` and
+Escape, a notification on the screen, the kept choice after a restart, the site's box and `Clear` for cookies,
+pop-ups and autoplay blocked and allowed, refusal in a private window, Settings > Sites and `Reset`, light and dark.
+Not checked: a notification from a service worker or a background tab, x86-64, the PC.
+
+## Passwords
+
+Lara keeps no password. KeyApp, the system's encrypted vault, does (MeoOS docs/keyapp-design.md, "Web passwords"):
+Lara asks it to save one login or to give one back, and the user answers in a window of KeyApp that Lara does not
+draw or control. The system takes such a question only from the main program of a vendor-signed package, with the
+focus and after a click or key press: one press for one save, a fresh unused one for a fill. Lara uses the calls of
+`sdk/include/keyapp.h` directly (`platform/senos_system.rs`): `meokit::keyapp` needs the toolkit's window, which Lara
+does not use. The X11 build has no passwords.
+
+**Saving.** The user sends a sign-in form (Enter in a field, or a click on a button, with a password filled in).
+Nothing is asked yet. Every 0.6 s, for up to 25 s, Lara asks the engine whether a password field is still shown;
+twice "no" in a row means the site took the sign-in, whether it loaded another page or only removed the form. Then
+KeyApp asks "Save password?" (or "Update password?") with `Never`, `Not now` and `Save`. A failed sign-in keeps its
+field and is forgotten when the time is over. Switching to another tab, or closing it, drops it.
+
+**Filling.** A click in the name or password field of a sign-in form (one password field, not a
+`new-password` one) shows the accounts saved for exactly this origin under the field. Choosing one, with the pointer
+or with Down and Enter, asks KeyApp, which asks "Fill password?"; on `Fill` the two fields are set. Nothing is
+filled without that. Any other key, a click elsewhere, scrolling, leaving the tab or loading a page closes the list
+and takes a waiting question back.
+
+**Rules.**
+
+- `https` only. KeyApp would also keep `http` logins; Lara never asks for one.
+- The origin is taken from the address the engine has committed, never from the page. The page's own word
+  (`location.origin`) must agree with it, and is checked once more at the moment of filling, together with the tab in
+  front and its count of loads. Matching is exact: no subdomain, no other port.
+- The script that reads and fills forms runs in a script world of its own, which the page cannot see or call, and
+  only in the top document: **frames get neither, of the same origin or another**.
+- It acts only on events with `isTrusted`, so a page cannot make a question appear with `click()`,
+  `requestSubmit()` or made-up events; `lara-web` takes its message only within 2 s of input it delivered to that
+  view, and `lara` only within 2 s of input it sent to a page.
+- A private window neither saves nor offers to fill.
+- A password is in Lara's two processes only while it is on its way: from sending the form until KeyApp has been
+  asked, or from KeyApp's answer until the engine has it. Lara's copies are cleared; copies inside WebKit, GLib and
+  JavaScript are not. Nothing is logged.
+- The file `logins` holds, for the list under a field, the origin and account name of each login KeyApp saved or
+  filled for Lara, and the sites answered with `Never`. No passwords. A login removed in KeyApp is forgotten at the
+  next try to fill it. Clearing browsing data leaves this file.
+
+**Settings > Passwords**: `Offer to save` and `Fill sign-in forms` (both on), where the passwords are, and the sites
+never asked about, each with `Reset`.
+
+Differences from the drawings: the question to save is KeyApp's own window. The list has no "Manage passwords..."
+row and Settings no `Open KeyApp` button, because an app has no call that opens KeyApp (launching an app needs the
+Automation permission, which Lara does not ask for).
+
+Not handled: sign-in forms in frames or in shadow trees; forms that ask for the name and the password on separate
+pages (saved with the name the password page shows, if any, and not offered until a password field is there); a
+login saved from another browser profile, or before the `logins` file was lost, is not offered until it is saved
+again. A page that hides the form for a moment and then shows an error can be offered for saving although the
+sign-in failed. Typing a saved password by hand asks "Update password?" even when it is unchanged, since Lara cannot
+know that.
+
+## Sleeping tabs
+
+A tab that has not been in front for a while gives its page up: the web process is ended and its memory is free.
+The tab stays in the strip as it was and loads its page again when it is shown, with its back and forward history,
+scroll position, zoom and muting. Settings > Performance has the switch (**on**), the time (5, 15, **30**
+minutes or 1 hour) and "Never sleep", a list of hosts.
+
+A tab stays awake when it is:
+
+- in front in any window, or pinned;
+- loading, playing sound, showing a load failure or a crash, or waiting for an answer to a question of the page;
+- of a host on the "Never sleep" list, or one that may post notifications;
+- not an `http` or `https` page that the history keeps (Lara's own pages, `about:`, `data:`);
+- the answer to a form that was sent with `POST` (loading it again would send it again);
+- opened by a page that it can still talk to (`window.opener`);
+- one where the user changed a field, a check box or a list, or typed into editable text or a frame of another
+  site. This is looked at when its time has come (`sleep_script` in `web/lara-web/views.c`); a tab that stays is
+  asked again after another idle time.
+
+What is lost by sleeping: everything that scripts of the page held in memory, `sessionStorage` included, and the
+scroll positions of boxes inside the page. Also:
+
+- Fields of another site's frame are seen only while the focus is still in that frame.
+- A script that built a form itself (values that are not the fields' defaults) keeps the tab awake once the user
+  has clicked in it.
+- A tab that opened another tab may sleep, and the other one then has no `window.opener`.
+- `Reload` in the menu of a sleeping tab does nothing: its page is loaded anew when it is shown.
+- Links of pages visited before the sleep may look unvisited until they are followed again.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`) with a local `http` server, mostly with a build whose times
+are 20 times shorter: a page holding 150 MB of script data in the background took `MemUsed` from 388 MB to
+194 MB when it slept; waking with history, scroll, zoom and muting; typed, editable and framed text, playing
+sound, a `POST` answer, a popup, a pinned tab and the "Never sleep" list stayed awake; the switch; a private
+window; tabs reopened at start. The real times were checked once, at 5 minutes. Not checked: a site with
+notifications allowed, two ordinary windows, x86-64, the PC.
+
+## Blocking trackers and ads
+
+Off until the user turns on Settings > Privacy > "Block trackers and ads". No list is in the repository or in a
+package.
+
+- **The lists.** Turning it on downloads EasyList and EasyPrivacy (<https://easylist.to>; GPL-3.0-or-later or
+  CC BY-SA 3.0 or later) into `filters/` beside the settings. A list older than 4 days is fetched again at the next
+  start, not while Lara runs. A download that does not begin with `[Adblock` (a sign-in page of a network) is not
+  kept. While a fetch is out the row says "downloading...", after a failed one "download failed": the lists already
+  there stay in use, and turning the switch off and on, or starting Lara again, tries again.
+- **What is blocked.** Only rules that name a whole domain (`||domain^`, alone or with `$third-party` and kinds of
+  resource such as `script`), and only what a page of another site loads. Rules with a path, element hiding and
+  rules limited to certain pages are not used, so some trackers and most ad boxes stay.
+- **Compiling.** `lara` writes the rules (`rules.json`, about 14 MB for some 100 000 rules) and WebKit compiles
+  them to `<cache>/filters` (about 39 MB), which is loaded at later starts. WebKit writes temporary files while it
+  compiles and the sandbox keeps an app out of `/tmp`, so `lara-web` gets `TMPDIR` in the app's own folder.
+- **One site.** The box of the lock has "Block trackers" while blocking is on; off leaves that host and the ones
+  below it alone. The rules are compiled again, and the page shows it after a reload.
+- **Turning it off** takes the rules out of the engine; the downloaded files stay.
+
+The drawings show a shield with a count of blocked requests in the address field. WebKit does not tell which
+requests its rules blocked, so there is none.
+
+Checked 2027-01-01 in ARM64 QEMU (MeoOS `8a13154dd`): off at first; turning it on with the real lists; three third
+party tracker scripts blocked and one other script loaded, also right after a restart; one site off and on; turning
+it off; turning it on without a network and again with one. Enabling, download included, took about 4 s. A page of
+120 small pictures loaded in the same time with and without it (about 2.5 to 3 s), and the system's used memory
+differed by about 10 MB. Not checked: refreshing an old list, a sign-in page in place of a list, x86-64, the PC.
 
 ## History, bookmarks and suggestions
 
@@ -529,7 +695,7 @@ window.
   disk and ends with the last of them. No history, closed tabs, site pictures, saved tabs or search suggestions come
   from it. Bookmarks can be added; downloaded files stay.
 - **Pinned tabs**: narrow, first, without a close button; kept in `pinned` and opened at every start. They need a
-  MeoOS whose title bar widget has `Tab::pinned` (`rust/meokit/src/titletabs.rs`).
+  MeoOS whose title bar widget has `Tab::pinned` (`sdk/rust/meokit/src/titletabs.rs`).
 - **Duplicate** loads the same address in a new tab beside (the history of the tab is not copied). **Reopen closed
   tab** (Ctrl+Shift+T) keeps the last 25 of this run. **Mute** silences a page; a tab that sounds shows a speaker.
 - **Search tabs** (the strip's arrow, or Ctrl+Shift+A): a list with a search field over titles and addresses.
@@ -578,7 +744,7 @@ what is under the pointer. It does not look inside closed shadow roots.
   over the strip changes tab. Pages that ask for a new tab get one. Closing the last tab closes the window.
 - **Tabs in the title bar** (MeoOS, interface 5 and later): the window is made with `WIN_F_TITLE_TABS`
   (`C3_win_create_ex`) and the tabs sit in the 26 px title bar beside the window buttons instead of in a strip of
-  their own; the system's widget `rust/meokit/src/titletabs.rs` (included by path) lays them out, moves them when
+  their own; the system's widget `sdk/rust/meokit/src/titletabs.rs` (included by path) lays them out, moves them when
   dragged and draws them; `app/title_bar.rs` feeds it the pointer and does what it asks (select, close, new, move).
   When they do not fit, an arrow opens Lara's own list of all tabs (216 px, the shown one ticked); a right click
   opens the tab menu. Lara tells the system how wide the strip is (`WIN_CTL` 18) so the rest of the bar still
@@ -672,13 +838,17 @@ Anything else is dropped without a message.
 | General > Search | Search suggestions | off at first, see above |
 | General > Start | On start | "New tab" (default) or "Last tabs": the open addresses are kept and opened at the next start without addresses |
 | Privacy > Data | History, cookies and cache | `Clear...`, after a question |
+| Passwords > KeyApp | Offer to save, Fill sign-in forms | switches, on at first ([passwords](#passwords)) |
+| Privacy > Protection | Block trackers and ads | switch, off at first ([blocking](#blocking-trackers-and-ads)) |
+| Sites > Permissions | Notifications, Pop-ups, Autoplay sound | for all sites ([above](#what-sites-may-do)) |
+| Sites > Allowed or blocked | one row per host | `Reset` |
 | Performance > Graphics | Use graphics card | only in a `GPU=1` build; from the next start |
 
-The drawn parts for passwords, sites, downloads, appearance and the other rows are later phases and are not shown.
+The drawn parts for downloads, appearance and the other rows are later phases and are not shown.
 
 The browser keeps its files in `$XDG_CONFIG_HOME/lara` (or `~/.config/lara`; on MeoOS the app's data folder),
 readable by their owner only: `settings` (`search = DuckDuckGo|Google`, `reopen`, `suggest`, `gpu` = `on|off`, one
-per line), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (one address per line). Turning it
+per line), `logins` ([passwords](#passwords)), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (one address per line). Turning it
 off deletes `tabs`. Cookies and site data are the engine's, kept by `lara-web`. A MeoOS settings screen that sets the search engine would write the `search`
 line.
 
@@ -727,7 +897,7 @@ Desktop asked, allowed, drawn; `<home>/plain.html` refused without a question.
 - The X11 form sends only the band of rows that changed.
 - The engine says that a load failed, and whether the certificate was refused (`LOAD_FAILED`). It does not say
   why otherwise, so the browser looks itself.
-- Permission requests are answered with a refusal, so the page does not wait forever.
+- Permission requests other than notifications are answered with a refusal, so the page does not wait forever.
 
 Sizes of the browser alone, not yet tokens of [design-system.md](design-system.md): tab width 160, shrunk
 widths 64 and 96, new-tab button 24, close button 16, address caret 14.
@@ -846,9 +1016,9 @@ platform.
 
 ## Not done
 
-- Anything on x86-64 or on the PC: the pages, windows, tabs and downloads of 2027-01-01 were tested in ARM64 QEMU
-  only.
-- Passwords, permissions (camera, location, notifications), blocking, reading view, printing: later phases.
+- Anything on x86-64 or on the PC: the pages, windows, tabs, downloads and site permissions of 2027-01-01 were
+  tested in ARM64 QEMU only.
+- Camera, microphone and location, reading view, printing: later phases.
 - Choosing several files at once, date and colour fields.
 - Pictures on the clipboard, input methods (IME), dead keys, HiDPI, blinking caret.
 - Drag and drop, touch.

@@ -9,7 +9,8 @@ use browser_core::library::{self, Line};
 use browser_core::line_edit::LineEdit;
 use browser_core::menu;
 use browser_core::search::Engine;
-use browser_core::settings::{self, Control, Panel, Section};
+use browser_core::settings::{self, Control, Panel, Section, Shape};
+use browser_core::sites::{Choice, Permission};
 
 use super::asks::{self, Form, Purpose};
 use super::more::now;
@@ -218,15 +219,17 @@ impl<W: Window> App<W> {
     fn sidebar(&self) -> Vec<(Rect, &'static str, Option<&'static str>, bool)> {
         match self.own() {
             Some(Own::Settings) => {
-                let sections = Section::all(HAS_GPU);
+                let sections = Section::ALL;
                 library::sidebar(self.layout.page, library::SETTINGS_SIDEBAR_W, sections.len())
                     .into_iter()
                     .zip(sections)
-                    .map(|(area, &section)| {
+                    .map(|(area, section)| {
                         let icon = match section {
                             Section::General => "gear",
                             Section::Appearance => "sun",
                             Section::Privacy => "shield",
+                            Section::Passwords => "key",
+                            Section::Sites => "lock",
                             Section::Performance => "chart",
                         };
                         (area, section.name(), Some(icon), section == self.more.own.section)
@@ -242,10 +245,36 @@ impl<W: Window> App<W> {
         }
     }
 
+    /// The hosts that the Sites panel lists.
+    fn listed_hosts(&self) -> Vec<String> {
+        self.sites.listed().map(str::to_owned).collect()
+    }
+
     fn panels(&self) -> Vec<Panel> {
-        let button = "Clear...".len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD;
+        let shape = Shape {
+            button: "Edit list...".len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD,
+            hosts: self.listed_hosts().len(),
+            gpu: HAS_GPU,
+            never: self.logins.refused().len(),
+        };
         let area = library::content(self.layout.page, library::SETTINGS_SIDEBAR_W);
-        settings::panels(area, self.more.own.section, button)
+        settings::panels(area, self.more.own.section, shape)
+    }
+
+    /// Where the button of a row really is: a shorter name takes a narrower one.
+    fn end_of(control: Control, at_end: Rect) -> Rect {
+        let name = match control {
+            Control::ClearData => "Clear...",
+            Control::Host(_) | Control::NeverSaved(_) => "Reset",
+            Control::SavedPasswords => "In KeyApp",
+            _ => return at_end,
+        };
+        let w = name.len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD;
+        Rect {
+            x: at_end.x + at_end.w - w,
+            w,
+            ..at_end
+        }
     }
 
     pub(super) fn own_field_at(&self, x: i32, y: i32) -> bool {
@@ -324,7 +353,7 @@ impl<W: Window> App<W> {
             .panels()
             .into_iter()
             .flat_map(|panel| panel.rows)
-            .find(|row| row.at_end.contains(x, y));
+            .find(|row| Self::end_of(row.control, row.at_end).contains(x, y));
         let Some(row) = row else {
             return Ok(());
         };
@@ -358,11 +387,53 @@ impl<W: Window> App<W> {
                 }
             }
             Control::BookmarksBar => self.set_bar(!self.settings.bar)?,
+            Control::Permission(permission) => {
+                self.open_menu(menu::permission("", permission), below.0, below.1);
+            }
+            Control::Host(index) => {
+                if let Some(host) = self.listed_hosts().get(index) {
+                    self.forget_site(&host.clone())?;
+                }
+            }
+            Control::Block => {
+                self.settings.block = !self.settings.block;
+                self.save_settings();
+                self.apply_blocking(true)?;
+            }
+            Control::Sleep => {
+                self.settings.sleep = !self.settings.sleep;
+                self.save_settings();
+            }
+            Control::SleepAfter => self.open_menu(menu::sleep_after(), below.0, below.1),
+            Control::NeverSleep => {
+                let hosts: Vec<&str> = self.sites.hosts_with(Permission::Awake, Choice::Allow).collect();
+                let form = Form::new(
+                    Purpose::NeverSleep,
+                    "Never sleep",
+                    "Hosts, separated by spaces.",
+                    &["Cancel", "Save"],
+                )
+                .field("", &hosts.join(" "));
+                self.open_box(form)?;
+            }
             Control::Gpu => {
                 self.settings.gpu = !self.settings.gpu;
                 self.save_settings();
             }
             Control::ClearData => self.ask_clear()?,
+            Control::SavePasswords => {
+                self.settings.save_passwords = !self.settings.save_passwords;
+                self.save_settings();
+            }
+            Control::FillPasswords => {
+                self.settings.fill_passwords = !self.settings.fill_passwords;
+                self.save_settings();
+            }
+            Control::SavedPasswords => {}
+            Control::NeverSaved(index) => {
+                self.logins.ask_again(index);
+                self.save_logins();
+            }
         }
         Ok(())
     }
@@ -371,7 +442,7 @@ impl<W: Window> App<W> {
         self.dirty = true;
         if let Some(index) = self.sidebar().iter().position(|(area, ..)| area.contains(x, y)) {
             if page == Own::Settings {
-                self.more.own.section = Section::all(HAS_GPU)[index];
+                self.more.own.section = Section::ALL[index];
             } else {
                 let to = LIBRARY[index];
                 if let Some(tab) = self.tabs.active_mut() {
@@ -700,8 +771,18 @@ impl<W: Window> App<W> {
                 t.text_teal,
             );
             for row in panel.rows {
-                painter.text(BODY, row.row.x, row.row.y, row.row.h, row.control.name(), t.text);
-                let at = row.at_end;
+                let hosts = self.listed_hosts();
+                let name = match row.control {
+                    Control::Host(index) => hosts.get(index).map_or("", String::as_str),
+                    Control::NeverSaved(index) => self
+                        .logins
+                        .refused()
+                        .get(index)
+                        .map_or("", |site| site.trim_start_matches("https://")),
+                    control => control.name(),
+                };
+                painter.text(BODY, row.row.x, row.row.y, row.row.h, name, t.text);
+                let at = Self::end_of(row.control, row.at_end);
                 match row.control {
                     Control::SearchEngine => asks::draw_choice(painter, t, at, self.settings.search.name()),
                     Control::OnStart => {
@@ -726,15 +807,50 @@ impl<W: Window> App<W> {
                     Control::ClearData => {
                         asks::draw_button(painter, t, at, "Clear...", false, at.contains(x, y));
                     }
+                    Control::Permission(permission) => {
+                        asks::draw_choice(painter, t, at, self.sites.default_of(permission).name());
+                    }
+                    Control::Host(_) => asks::draw_button(painter, t, at, "Reset", false, at.contains(x, y)),
+                    Control::Block => {
+                        self.draw_switch(painter, at, self.settings.block);
+                        let note = match (self.blocking.downloading(), self.blocking.failed) {
+                            _ if !self.settings.block => "",
+                            (true, _) => "downloading...",
+                            (false, true) => "download failed",
+                            _ => "",
+                        };
+                        let width = note.len() as i32 * gfx::advance(SMALL);
+                        let x = at.x - theme::SP4 - width;
+                        painter.text(SMALL, x, row.row.y, row.row.h, note, t.dim);
+                    }
+                    Control::Sleep => self.draw_switch(painter, at, self.settings.sleep),
+                    Control::SleepAfter => {
+                        let chosen = menu::minutes_name(self.settings.sleep_after());
+                        asks::draw_choice(painter, t, at, &chosen);
+                    }
+                    Control::NeverSleep => {
+                        asks::draw_button(painter, t, at, "Edit list...", false, at.contains(x, y));
+                    }
+                    Control::SavePasswords => self.draw_switch(painter, at, self.settings.save_passwords),
+                    Control::FillPasswords => self.draw_switch(painter, at, self.settings.fill_passwords),
+                    Control::SavedPasswords => {
+                        // A value, not a button: no call opens KeyApp for an app.
+                        let value = "In KeyApp";
+                        let x = at.x + at.w - value.len() as i32 * gfx::advance(BODY);
+                        painter.text(BODY, x, row.row.y, row.row.h, value, t.text);
+                    }
+                    Control::NeverSaved(_) => {
+                        asks::draw_button(painter, t, at, "Reset", false, at.contains(x, y));
+                    }
                 }
             }
         }
     }
 
-    fn draw_switch(&self, painter: &mut Painter<'_>, switch: Rect, on: bool) {
+    pub(super) fn draw_switch(&self, painter: &mut Painter<'_>, switch: Rect, on: bool) {
         let t = self.theme;
         let (fill, border) = if on {
-            (theme::PINK, theme::PINK)
+            (theme::GREEN, theme::GREEN)
         } else {
             (t.surface, t.line)
         };

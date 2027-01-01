@@ -7,6 +7,7 @@ use std::ffi::{CString, c_char, c_long};
 use std::time::Instant;
 
 use browser_core::event::{Button, Event, Key, Modifiers};
+use browser_core::logins::Secret;
 
 use super::{Folder, Window};
 
@@ -21,6 +22,8 @@ const WIN_CLOSE: c_long = 0x1011;
 const WIN_SET_TITLE: c_long = 0x1014;
 const WIN_SET_MENUS: c_long = 0x1015;
 const CLIP_SET: c_long = 0x1016;
+/// `C3_notify_post`; the first one asks the user for the permission.
+const NOTIFY_POST: c_long = 0x101B;
 const CLIP_GET: c_long = 0x1017;
 const WIN_SURFACE: c_long = 0x1018;
 const WIN_CTL: c_long = 0x1019;
@@ -33,6 +36,8 @@ const SBX_FILES_DESKTOP: c_long = 13;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
 /// `WIN_CTL` 15: `win_set_cursor`.
 const CTL_CURSOR: c_long = 15;
+/// `WIN_EV_KEYAPP`.
+const EV_KEYAPP: u8 = 28;
 /// `WIN_EV_FILE_PICKED`.
 const EV_FILE_PICKED: u8 = 25;
 const SHOW_IN_FILES: c_long = 0x103F;
@@ -406,6 +411,10 @@ impl SenosWindow {
             EV_THEME => Event::Theme { dark: raw.down != 0 },
             EV_HANDOFF => Event::Link,
             EV_FILE_PICKED => Event::FilePicked,
+            EV_KEYAPP => Event::KeyApp {
+                request: raw.key as i32,
+                result: raw.button,
+            },
             EV_MENU => Event::Menu(raw.key),
             EV_RESIZE => {
                 let mut surface = Surface::default();
@@ -477,6 +486,22 @@ impl Window for SenosWindow {
         system::end_save(file, keep)
     }
 
+    fn ask_password_save(&mut self, origin: &str, account: &str, password: &str) -> Option<i32> {
+        system::ask_password(self.id, system::KEYAPP_SAVE, origin, account, password)
+    }
+
+    fn ask_password_fill(&mut self, origin: &str, account: &str) -> Option<i32> {
+        system::ask_password(self.id, system::KEYAPP_FILL, origin, account, "")
+    }
+
+    fn cancel_password(&mut self, request: i32) {
+        system::cancel_password(self.id, request);
+    }
+
+    fn take_password(&mut self) -> Option<(String, Secret)> {
+        system::take_password(self.id)
+    }
+
     fn take_file(&mut self) -> Option<(std::fs::File, String)> {
         system::take_file(self.id)
     }
@@ -514,6 +539,23 @@ impl Window for SenosWindow {
         };
         // SAFETY: The call takes a descriptor that stays open until it returns.
         unsafe { call(SHOW_IN_FILES, [file.as_raw_fd().into(), 0, 0, 0, 0, 0]) == 0 }
+    }
+
+    fn notify(&mut self, title: &str, body: &str) {
+        // SAFETY: Two texts and their lengths; the system cuts what is too long.
+        unsafe {
+            call(
+                NOTIFY_POST,
+                [
+                    title.as_ptr() as c_long,
+                    title.len() as c_long,
+                    body.as_ptr() as c_long,
+                    body.len() as c_long,
+                    0,
+                    0,
+                ],
+            )
+        };
     }
 
     fn take_link(&mut self) -> Option<String> {

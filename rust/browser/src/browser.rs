@@ -87,6 +87,7 @@ impl<W: Window> Browser<W> {
             if first {
                 app.clear_uploads();
                 app.set_dark(theme.dark)?;
+                app.start_sites()?;
             }
             app.start(&pinned, &reopened, &urls)
         })
@@ -242,7 +243,10 @@ impl<W: Window> Browser<W> {
         let mut descriptors = vec![self.shared.engine.wake_fd()];
         let mut longest: Option<Duration> = self.shared.engine.next_answer();
         for index in 0..self.windows.len() {
-            let (fds, wait) = self.with(index, |app| (app.descriptors(), app.more_wait()));
+            let (fds, wait) = self.with(index, |app| {
+                let wait = [app.more_wait(), app.sleep_wait()].into_iter().flatten().min();
+                (app.descriptors(), wait)
+            });
             descriptors.extend(fds);
             longest = [longest, wait].into_iter().flatten().min();
         }

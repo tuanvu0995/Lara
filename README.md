@@ -28,7 +28,8 @@ page, light and dark looks and asks the system before it uses the network. WebKi
 alone.
 
 **It needs MeoOS to build and to run.** This repository is carried by MeoOS as the submodule `lara`: the
-window compiles MeoOS's drawing library (`gui/gfx.c` and friends) from the MeoOS checkout around it, and the
+window compiles the drawing library of the MeoOS App SDK (`sdk/gui/gfx.c` and friends, MeoOS's submodule `sdk`;
+`git submodule update --init sdk senfs`) from the MeoOS checkout around it, and the
 packages it runs from (`lara` and the library package `webkit`) are installed by MeoOS's package manager.
 
 ## Building

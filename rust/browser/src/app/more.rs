@@ -39,9 +39,14 @@ pub(super) struct More {
     pub asks: Asks,
     pub pick: Pick,
     pub suggest: Suggest,
+    /// The box of one site, while it is open.
+    pub panel: Option<super::sites::SitePanel>,
+    /// The views whose page was refused a permission it asked for.
+    pub refused: std::collections::HashSet<u64>,
     /// Saves that wait for the engine to write the page.
     pub saving: Vec<super::files::Saving>,
     pub own: OwnState,
+    pub passwords: super::passwords::Passwords,
     pub history: History,
     pub marks: Bookmarks,
     /// The sites' pictures by host, for the lists of pages.
@@ -162,7 +167,7 @@ impl<W: Window> App<W> {
             .tooltip
             .since
             .map(|since| TOOLTIP_DELAY.saturating_sub(since.elapsed()));
-        [save, tooltip].into_iter().flatten().min()
+        [save, tooltip, self.passwords_wait()].into_iter().flatten().min()
     }
 
     fn pointer_shape(&self) -> i32 {
@@ -174,6 +179,9 @@ impl<W: Window> App<W> {
             return i32::from(self.over_box_field(x, y));
         }
         if self.suggestions_open_at(x, y) {
+            return 0;
+        }
+        if self.site_takes(x, y) || self.over_password_offer(x, y) {
             return 0;
         }
         if self.own_field_at(x, y) {
@@ -213,6 +221,16 @@ impl<W: Window> App<W> {
                 }
             }
             report::SUGGESTIONS => self.suggestions_arrived(value[0], &text),
+            report::NOTIFICATION => self.page_notifies(view, &text),
+            report::FETCHED => self.list_fetched(value[0], value[1] != 0)?,
+            report::SLEPT => self.slept(view, value[0] != 0),
+            report::LOGIN_FIELD => self.login_field(view, value, &text),
+            report::LOGIN_SENT => self.login_sent(view, text),
+            report::LOGIN_CHECKED => self.login_checked(view, value[0] != 0, &text),
+            report::FILTERED => {
+                self.blocking.failed |= value[0] == 0;
+                self.dirty = true;
+            }
             _ => {}
         }
         Ok(())
@@ -293,11 +311,21 @@ impl<W: Window> App<W> {
             }
             _ => {}
         }
+        // KeyApp answers whatever is open.
+        if matches!(event, Event::KeyApp { .. }) {
+            return self.password_event(event);
+        }
         // An open menu or list of the core is in front of all of these.
         if self.menu.is_some() || self.downloads.open || self.list_open() {
+            self.close_offer();
             return Ok(false);
         }
-        if self.box_event(event)? || self.suggestion_event(event)? || self.own_page_event(event)? {
+        if self.password_event(event)?
+            || self.box_event(event)?
+            || self.site_event(event)?
+            || self.suggestion_event(event)?
+            || self.own_page_event(event)?
+        {
             return Ok(true);
         }
         match *event {
@@ -353,7 +381,11 @@ impl<W: Window> App<W> {
 
     /// Whether anything of these lies over the page, which then cannot be drawn alone.
     pub(super) fn has_overlay(&self) -> bool {
-        self.box_open() || self.suggestions_open() || self.more.tooltip.shown.is_some()
+        self.box_open()
+            || self.suggestions_open()
+            || self.more.panel.is_some()
+            || self.more.tooltip.shown.is_some()
+            || self.password_offer_open()
     }
 
     /// Draws everything of these over the window; the core draws menus and downloads after it.
@@ -383,6 +415,8 @@ impl<W: Window> App<W> {
             );
         }
         self.draw_boxes(painter);
+        self.draw_site_panel(painter);
         self.draw_suggestions(painter);
+        self.draw_password_offer(painter);
     }
 }

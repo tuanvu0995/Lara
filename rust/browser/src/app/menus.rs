@@ -219,6 +219,11 @@ impl<W: Window> App<W> {
                 self.settings.blank_tab = blank;
                 self.save_settings();
             }
+            Command::Permission(host, permission, choice) => self.choose(&host, permission, choice)?,
+            Command::SleepAfter(minutes) => {
+                self.settings.sleep_minutes = minutes;
+                self.save_settings();
+            }
             Command::RemoveBookmark(url) => {
                 self.more.marks.remove(&url);
                 self.save_marks();

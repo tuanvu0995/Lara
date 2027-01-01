@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 3;
+pub const PROTOCOL: i32 = 6;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -50,6 +50,21 @@ pub enum Command {
     /// value[0] = download id.
     Pause,
     Resume,
+    /// The text: lines `host TAB popups TAB autoplay TAB notifications`.
+    Policy,
+    Sleep,
+    /// value = width, height.
+    Wake,
+    /// value[0] = 1: block, value[1] = 1: the rules are new; the text: their file.
+    Filter,
+    /// value[0] = serial; the text: address, newline, file.
+    Fetch,
+    /// The text: a host.
+    ClearSite,
+    /// The text: origin, newline, account, newline, password, for the sign-in form last offered.
+    LoginFill,
+    /// Asks whether a password field is still shown (`report::LOGIN_CHECKED`).
+    LoginCheck,
 }
 
 /// Numbers of what the engine sends.
@@ -91,6 +106,21 @@ pub mod report {
     pub const AUDIO: u32 = 125;
     /// value[0] = the number of `Command::SavePage`; value[1] = 1: written.
     pub const SAVED: u32 = 126;
+    /// The text: title, newline, body of a page's notification.
+    pub const NOTIFICATION: u32 = 127;
+    /// value[0] = the serial of `Command::Fetch`, value[1] = 1: the file was written.
+    pub const FETCHED: u32 = 128;
+    /// value[0] = 1: the block rules are in use.
+    pub const FILTERED: u32 = 129;
+    /// value[0] = 1: the page of `Command::Sleep` is given up, 0: it would lose something and stays.
+    pub const SLEPT: u32 = 130;
+    /// A click in a field of a sign-in form: value = its rectangle in the view; text: committed address, newline,
+    /// the document's origin.
+    pub const LOGIN_FIELD: u32 = 131;
+    /// The user sent a sign-in form. Text: committed address, origin, account, password, a line each.
+    pub const LOGIN_SENT: u32 = 132;
+    /// value[0] = 1: a password field is still shown; text: committed address.
+    pub const LOGIN_CHECKED: u32 = 133;
 }
 
 /// The side of a page's icon (`report::ICON`).
@@ -109,6 +139,7 @@ pub const ASK_LEAVE: i32 = 3;
 pub const ASK_AUTH: i32 = 4;
 pub const ASK_SELECT: i32 = 5;
 pub const ASK_FILE: i32 = 6;
+pub const ASK_NOTIFY: i32 = 7;
 
 pub const POINTER_DOWN: i32 = 0;
 pub const POINTER_UP: i32 = 1;

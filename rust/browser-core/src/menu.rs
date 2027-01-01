@@ -5,6 +5,8 @@ use crate::address;
 use crate::bookmarks::OTHER;
 use crate::layout::Rect;
 use crate::search::Engine;
+use crate::settings::SLEEP_MINUTES;
+use crate::sites::{Choice, Permission};
 
 pub const WIDTH: i32 = 184;
 /// The menu of the toolbar's button and the right-click menus, as the design draws them.
@@ -80,6 +82,9 @@ pub enum Command {
     Open(String),
     NewTabBlank(bool),
     RemoveBookmark(String),
+    /// A choice for a host, or for all sites when the host is empty.
+    Permission(String, Permission, Choice),
+    SleepAfter(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,6 +225,37 @@ pub fn new_tab_shows() -> Vec<Row> {
         item("Most visited", "", Command::NewTabBlank(false)),
         item("Blank page", "", Command::NewTabBlank(true)),
     ]
+}
+
+/// The choices of a permission's drop-down, for `host` or for all sites when it is empty.
+pub fn permission(host: &str, permission: Permission) -> Vec<Row> {
+    let choices: &[Choice] = match (host.is_empty(), permission) {
+        (true, _) => permission.choices(),
+        (false, Permission::Notifications) => &[Choice::Ask, Choice::Allow, Choice::Block],
+        (false, _) => &[Choice::Block, Choice::Allow],
+    };
+    choices
+        .iter()
+        .map(|&choice| {
+            let command = Command::Permission(host.to_owned(), permission, choice);
+            item(choice.name(), "", command)
+        })
+        .collect()
+}
+
+/// The times of the "After" drop-down of sleeping tabs.
+pub fn sleep_after() -> Vec<Row> {
+    SLEEP_MINUTES
+        .iter()
+        .map(|&minutes| Row::Named(minutes_name(minutes), Command::SleepAfter(minutes)))
+        .collect()
+}
+
+pub fn minutes_name(minutes: u32) -> String {
+    match minutes {
+        60 => "1 hour".to_owned(),
+        _ => format!("{minutes} minutes"),
+    }
 }
 
 /// A page on the bookmarks bar.

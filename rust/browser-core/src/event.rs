@@ -83,6 +83,11 @@ pub enum Event {
     FilePicked,
     /// Another app handed a link over (`Window::take_link`).
     Link,
+    /// A question put to KeyApp ended: its number and `KEYAPP_*` (`include/keyapp.h`).
+    KeyApp {
+        request: i32,
+        result: u8,
+    },
     /// An item of the top bar's menus was chosen: its number among the item lines given to `set_menus`.
     Menu(u32),
 }

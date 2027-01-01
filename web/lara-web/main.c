@@ -69,6 +69,7 @@ static gboolean on_socket(gint fd, GIOCondition condition, gpointer data)
     memcpy(&header, packet, sizeof header);
     packet[length] = '\0';
     lara_views_handle(&header, packet + sizeof header);
+    if (header.type == LARA_LOGIN_FILL) explicit_bzero(packet, sizeof packet);
     return G_SOURCE_CONTINUE;
 }
 

@@ -10,7 +10,7 @@ packages="wpe-webkit-2.0 wpe-platform-2.0 glib-2.0 gio-unix-2.0"
 cflags=${LARA_CFLAGS:-$(pkg-config --cflags $packages)}
 mkdir -p "$out"
 objects=
-for name in main platform views ask downloads; do
+for name in main platform views ask logins downloads sites; do
     # shellcheck disable=SC2086
     ${CC:-cc} -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter $cflags \
         -c "$root/web/lara-web/$name.c" -o "$out/$name.o"
