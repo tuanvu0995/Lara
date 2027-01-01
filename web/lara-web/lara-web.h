@@ -23,3 +23,12 @@ gboolean lara_uses_gpu(void);
 void lara_use_software_drawing(const char *reason);
 void lara_views_init(WPEDisplay *display, const char *data_dir, const char *cache_dir);
 void lara_views_handle(const struct lara_header *header, const char *text);
+
+/* ask.c: what a page or server asks (dialogs, drop-down lists, sign-in, files), tooltips, search suggestions and
+ * clearing the session's data. */
+void lara_ask_init(WebKitNetworkSession *session, WebKitUserContentManager *content);
+void lara_ask_attach(WebKitWebView *web, uint32_t id);
+void lara_ask_answer(WebKitWebView *web, const struct lara_header *header, const char *text);
+void lara_ask_pointer_over(uint32_t id);
+void lara_ask_suggest(int serial, const char *url);
+void lara_ask_clear(void);

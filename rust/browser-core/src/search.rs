@@ -40,7 +40,7 @@ impl Engine {
 
 /// `application/x-www-form-urlencoded`: letters, digits and `*-._` stay, a space is `+`, every other byte is
 /// written in hexadecimal.
-fn encode(text: &str, out: &mut String) {
+pub(crate) fn encode(text: &str, out: &mut String) {
     for byte in text.bytes() {
         match byte {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => out.push(char::from(byte)),
@@ -81,6 +81,15 @@ pub fn destination(input: &str, engine: Engine) -> Option<String> {
     }
     let fits = !text.is_empty() && text.chars().count() <= QUERY_MAX && !text.chars().any(char::is_control);
     (fits && !is_private(text)).then(|| engine.search(text))
+}
+
+/// Whether `input` would be searched for as words, and so may be sent to the engine for suggestions: not an
+/// address and nothing private.
+pub fn is_words(input: &str) -> bool {
+    let text = input.trim();
+    address::to_url(text).is_none()
+        && !text.starts_with('?')
+        && destination(text, Engine::DuckDuckGo).is_some()
 }
 
 #[cfg(test)]

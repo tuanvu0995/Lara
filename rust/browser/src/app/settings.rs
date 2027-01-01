@@ -1,15 +1,14 @@
-//! The Settings tab, the settings file and the tabs that are reopened at the next start.
+//! The browser's files: the settings, the tabs that are reopened at the next start and what else it keeps.
 
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use browser_core::address;
-use browser_core::menu;
 use browser_core::search::Engine;
-use browser_core::settings::{Panel, Settings};
+use browser_core::settings::Settings;
 
-use super::{App, Error, Tab};
+use super::{App, Tab};
 use crate::platform::Window;
 
 /// Whether this build may use the graphics card: only then is there a switch for it.
@@ -40,7 +39,12 @@ impl Store {
         )
     }
 
-    fn read(&self, name: &str) -> String {
+    /// The browser's folder, where it has one.
+    pub fn folder(&self) -> Option<&Path> {
+        self.0.as_deref()
+    }
+
+    pub fn read(&self, name: &str) -> String {
         self.0
             .as_ref()
             .and_then(|folder| std::fs::read_to_string(folder.join(name)).ok())
@@ -48,7 +52,7 @@ impl Store {
     }
 
     /// Replaces a file as a whole, readable by its owner only.
-    fn write(&self, name: &str, text: &str) {
+    pub fn write(&self, name: &str, text: &str) {
         let Some(folder) = &self.0 else {
             return;
         };
@@ -94,52 +98,21 @@ impl Store {
 }
 
 impl<W: Window> App<W> {
-    /// Shows the Settings tab, opening it when there is none. An untouched new tab becomes it.
-    pub(super) fn open_settings(&mut self) -> Result<(), Error> {
-        let open = self.tabs.iter().position(|tab| tab.settings);
-        if let Some(index) = open {
-            return self.select(|tabs| tabs.activate(index));
-        }
-        if self.tabs.active().is_none_or(|tab| tab.used) {
-            self.new_tab()?;
-        }
-        if let Some(tab) = self.tabs.active_mut() {
-            tab.settings = true;
-        }
-        self.leave_address()
-    }
-
-    /// A press on the Settings tab.
-    pub(super) fn settings_press(&mut self, x: i32, y: i32) {
-        let panel = Panel::new(self.layout.page, HAS_GPU);
-        if panel.search.contains(x, y) {
-            let below = panel.search.y + panel.search.h + 1;
-            let right = panel.search.x + panel.search.w;
-            self.open_menu(menu::engines(), right - menu::WIDTH, below);
-            if let Some(menu) = &mut self.menu {
-                menu.highlight = Engine::ALL
-                    .iter()
-                    .position(|&engine| engine == self.settings.search);
-            }
-        } else if panel.reopen.contains(x, y) {
-            self.settings.reopen = !self.settings.reopen;
-            if !self.settings.reopen {
-                self.store.remove("tabs");
-                self.saved_tabs.clear();
-            }
-            self.save_settings();
-        } else if panel.gpu.is_some_and(|(_, switch)| switch.contains(x, y)) {
-            self.settings.gpu = !self.settings.gpu;
-            self.save_settings();
-        }
-    }
-
     pub(super) fn set_search(&mut self, engine: Engine) {
         self.settings.search = engine;
         self.save_settings();
     }
 
-    fn save_settings(&mut self) {
+    pub(super) fn set_reopen(&mut self, reopen: bool) {
+        self.settings.reopen = reopen;
+        if !reopen {
+            self.store.remove("tabs");
+            self.saved_tabs.clear();
+        }
+        self.save_settings();
+    }
+
+    pub(super) fn save_settings(&mut self) {
         self.store.write("settings", &self.settings.to_text());
         self.dirty = true;
     }
@@ -152,7 +125,7 @@ impl<W: Window> App<W> {
         let text: String = self
             .tabs
             .iter()
-            .filter(|tab: &&Tab| tab.used && !tab.settings)
+            .filter(|tab: &&Tab| tab.used && tab.page.is_none())
             .filter_map(|tab| self.engine.view(tab.view))
             .filter_map(|view| address::to_url(&view.url))
             .filter(|url| !url.starts_with("about:") && !url.starts_with("data:"))

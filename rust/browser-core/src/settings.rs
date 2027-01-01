@@ -1,4 +1,4 @@
-//! The browser's own settings: the text of their file, and where the rows of the Settings tab are.
+//! The browser's own settings: the text of their file, and the panels of the Settings tab.
 
 use crate::layout::Rect;
 use crate::search::Engine;
@@ -8,6 +8,8 @@ pub struct Settings {
     pub search: Engine,
     /// Open the tabs of the last run at start.
     pub reopen: bool,
+    /// Ask the search engine for suggestions while a text is typed.
+    pub suggest: bool,
     /// Draw pages with the graphics card, from the next start on.
     pub gpu: bool,
 }
@@ -30,6 +32,7 @@ impl Settings {
                     }
                 }
                 ("reopen", value) => settings.reopen = value == "on",
+                ("suggest", value) => settings.suggest = value == "on",
                 ("gpu", value) => settings.gpu = value == "on",
                 _ => {}
             }
@@ -40,16 +43,17 @@ impl Settings {
     pub fn to_text(self) -> String {
         let word = |on| if on { "on" } else { "off" };
         format!(
-            "search = {}\nreopen = {}\ngpu = {}\n",
+            "search = {}\nreopen = {}\nsuggest = {}\ngpu = {}\n",
             self.search.name(),
             word(self.reopen),
+            word(self.suggest),
             word(self.gpu)
         )
     }
 }
 
 const INSET: i32 = 8;
-/// The panel's name sits on the top line of its box.
+/// A panel's name sits on the top line of its box.
 const LEGEND_H: i32 = 18;
 const ROWS_TOP: i32 = 12;
 const ROW_H: i32 = 24;
@@ -58,64 +62,139 @@ const CHOICE_W: i32 = 168;
 const CHOICE_H: i32 = 20;
 const SWITCH_W: i32 = 30;
 const SWITCH_H: i32 = 16;
+/// The space between a box and the next one's name.
+const PANEL_GAP: i32 = 9;
 
-/// The one panel of the Settings tab, "General".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Panel {
-    pub legend: Rect,
-    pub frame: Rect,
-    pub search_row: Rect,
-    /// The drop-down of the search engine.
-    pub search: Rect,
-    pub reopen_row: Rect,
-    /// The switch that reopens the tabs.
-    pub reopen: Rect,
-    /// The row of the graphics card and its switch, in a build that can use one.
-    pub gpu: Option<(Rect, Rect)>,
+/// The parts of the Settings tab, as its sidebar lists them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    General,
+    Privacy,
+    /// Only in a build that can use the graphics card.
+    Performance,
 }
 
-impl Panel {
-    pub fn new(page: Rect, has_gpu: bool) -> Self {
-        let (x, w) = (page.x + INSET, (page.w - 2 * INSET).max(0));
-        let legend = Rect {
-            x: x + INSET,
-            y: page.y + INSET + 1,
-            w: (w - 2 * INSET).max(0),
-            h: LEGEND_H,
-        };
-        let frame = Rect {
-            x,
-            y: legend.y + LEGEND_H / 2,
-            w,
-            h: ROWS_TOP + (2 + i32::from(has_gpu)) * ROW_H + ROWS_BOTTOM,
-        };
-        let row = |index: i32| Rect {
-            x: x + INSET + 1,
-            y: frame.y + ROWS_TOP + index * ROW_H,
-            w: (w - 2 * (INSET + 1)).max(0),
-            h: ROW_H,
-        };
-        let at_end = |row: Rect, width: i32, height: i32| Rect {
-            x: row.x + row.w - width,
-            y: row.y + (row.h - height) / 2,
-            w: width,
-            h: height,
-        };
-        Self {
-            legend,
-            frame,
-            search_row: row(0),
-            search: at_end(row(0), CHOICE_W, CHOICE_H),
-            reopen_row: row(1),
-            reopen: at_end(row(1), SWITCH_W, SWITCH_H),
-            gpu: has_gpu.then(|| (row(2), at_end(row(2), SWITCH_W, SWITCH_H))),
+impl Section {
+    pub fn all(has_gpu: bool) -> &'static [Section] {
+        if has_gpu {
+            &[Section::General, Section::Privacy, Section::Performance]
+        } else {
+            &[Section::General, Section::Privacy]
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Privacy => "Privacy",
+            Section::Performance => "Performance",
         }
     }
 }
 
+/// What a row of a panel sets or does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Control {
+    SearchEngine,
+    Suggestions,
+    OnStart,
+    ClearData,
+    Gpu,
+}
+
+impl Control {
+    pub fn name(self) -> &'static str {
+        match self {
+            Control::SearchEngine => "Search engine",
+            Control::Suggestions => "Search suggestions",
+            Control::OnStart => "On start",
+            Control::ClearData => "History, cookies and cache",
+            Control::Gpu => "Use graphics card",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub control: Control,
+    pub row: Rect,
+    /// The drop-down, switch or button at the row's end.
+    pub at_end: Rect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Panel {
+    pub name: &'static str,
+    pub legend: Rect,
+    pub frame: Rect,
+    pub rows: Vec<Row>,
+}
+
+/// The panels of a section, in the area beside the sidebar; `button` is the width of the "Clear..." button.
+pub fn panels(area: Rect, section: Section, button: i32) -> Vec<Panel> {
+    let list: &[(&str, &[Control])] = match section {
+        Section::General => &[
+            ("Search", &[Control::SearchEngine, Control::Suggestions]),
+            ("Start", &[Control::OnStart]),
+        ],
+        Section::Privacy => &[("Data", &[Control::ClearData])],
+        Section::Performance => &[("Graphics", &[Control::Gpu])],
+    };
+    let (x, w) = (area.x + INSET, (area.w - 2 * INSET).max(0));
+    let mut top = area.y + INSET + 1;
+    list.iter()
+        .map(|&(name, controls)| {
+            let legend = Rect {
+                x: x + INSET,
+                y: top,
+                w: (w - 2 * INSET).max(0),
+                h: LEGEND_H,
+            };
+            let frame = Rect {
+                x,
+                y: top + LEGEND_H / 2,
+                w,
+                h: ROWS_TOP + controls.len() as i32 * ROW_H + ROWS_BOTTOM,
+            };
+            top = frame.y + frame.h + PANEL_GAP;
+            let rows = controls
+                .iter()
+                .enumerate()
+                .map(|(index, &control)| {
+                    let row = Rect {
+                        x: x + INSET + 1,
+                        y: frame.y + ROWS_TOP + index as i32 * ROW_H,
+                        w: (w - 2 * (INSET + 1)).max(0),
+                        h: ROW_H,
+                    };
+                    let (width, height) = match control {
+                        Control::SearchEngine | Control::OnStart => (CHOICE_W, CHOICE_H),
+                        Control::Suggestions | Control::Gpu => (SWITCH_W, SWITCH_H),
+                        Control::ClearData => (button, CHOICE_H),
+                    };
+                    let at_end = Rect {
+                        x: row.x + row.w - width,
+                        y: row.y + (row.h - height) / 2,
+                        w: width,
+                        h: height,
+                    };
+                    Row { control, row, at_end }
+                })
+                .collect();
+            Panel {
+                name,
+                legend,
+                frame,
+                rows,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Panel, Settings};
+    use super::{Control, Section, Settings, panels};
     use crate::layout::Rect;
     use crate::search::Engine;
 
@@ -124,6 +203,7 @@ mod tests {
         let chosen = Settings {
             search: Engine::Google,
             reopen: true,
+            suggest: true,
             gpu: true,
         };
         assert_eq!(Settings::parse(&chosen.to_text()), chosen);
@@ -133,6 +213,7 @@ mod tests {
             Settings {
                 search: Engine::Google,
                 reopen: false,
+                suggest: false,
                 gpu: false
             }
         );
@@ -141,24 +222,22 @@ mod tests {
     }
 
     #[test]
-    fn controls_stand_at_the_end_of_their_rows() {
-        let page = Rect {
-            x: 0,
-            y: 52,
-            w: 718,
-            h: 381,
+    fn panels_of_the_design() {
+        let area = Rect {
+            x: 130,
+            y: 23,
+            w: 336,
+            h: 415,
         };
-        let panel = Panel::new(page, false);
-        assert_eq!((panel.legend.y, panel.frame.y, panel.frame.h), (61, 70, 67));
-        assert_eq!((panel.search_row.y, panel.reopen_row.y), (82, 106));
-        assert_eq!(panel.search.x + panel.search.w, 701);
-        assert_eq!(panel.reopen.y, panel.search.y + 26);
-        assert!(panel.frame.y + panel.frame.h > panel.reopen_row.y + panel.reopen_row.h);
-        assert_eq!(panel.gpu, None);
-
-        let taller = Panel::new(page, true);
-        let (row, switch) = taller.gpu.unwrap();
-        assert_eq!((taller.frame.h, row.y), (91, 130));
-        assert_eq!((switch.x, switch.y), (panel.reopen.x, panel.reopen.y + 24));
+        let general = panels(area, Section::General, 66);
+        assert_eq!(
+            (general[0].legend.y, general[0].frame.y, general[0].frame.h),
+            (32, 41, 67)
+        );
+        assert_eq!(general[1].legend.y, 117);
+        assert_eq!(general[0].rows[0].at_end.x + 168, 449);
+        assert_eq!(general[1].rows[0].control, Control::OnStart);
+        assert_eq!(panels(area, Section::Privacy, 66)[0].rows[0].at_end.w, 66);
+        assert_eq!(Section::all(false).len(), 2);
     }
 }

@@ -4,7 +4,7 @@ use browser_core::event::{Button, Key};
 use browser_core::menu::{self, Command, Menu, Row};
 
 use super::clipboard::Edit;
-use super::{App, Error, Tab};
+use super::{App, Error, Own, Tab};
 use crate::engine::Clicked;
 use crate::platform::Window;
 
@@ -28,7 +28,10 @@ impl<W: Window> App<W> {
     pub(super) fn open_main_menu(&mut self) {
         let button = self.layout.menu;
         let right = button.x + button.w;
-        self.open_menu(menu::main(), right - menu::WIDTH, button.y + button.h + 1);
+        let (width, height) = self.window.size();
+        let (x, y) = (right - menu::MAIN_WIDTH, button.y + button.h + 1);
+        self.menu = Some(Menu::sized(menu::main(), x, y, menu::MAIN_WIDTH, width, height));
+        self.dirty = true;
     }
 
     pub(super) fn main_menu_open(&self) -> bool {
@@ -139,8 +142,22 @@ impl<W: Window> App<W> {
             }
             Command::NewTab => self.new_tab()?,
             Command::Downloads => self.toggle_downloads(),
-            Command::Settings => self.open_settings()?,
+            Command::Settings => self.open_own(Own::Settings)?,
+            Command::History => self.open_own(Own::History)?,
+            Command::Bookmarks => self.open_own(Own::Bookmarks)?,
+            Command::Find => self.open_find()?,
             Command::Search(engine) => self.set_search(engine),
+            Command::Reopen(on) => self.set_reopen(on),
+            Command::Folder(folder) => self.choose_folder(&folder),
+            Command::BookmarkLink(url) => {
+                if self
+                    .more
+                    .marks
+                    .add(&url, browser_core::address::without_scheme(&url))
+                {
+                    self.save_marks();
+                }
+            }
             Command::Save(url) => self.save(url)?,
             Command::OpenInNewTab(url) => {
                 self.new_tab()?;

@@ -3,15 +3,20 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+pub mod ask;
+pub mod bookmarks;
 pub mod downloads;
 pub mod event;
+pub mod history;
 pub mod layout;
+pub mod library;
 pub mod line_edit;
 pub mod load_error;
 pub mod menu;
 pub mod progress;
 pub mod search;
 pub mod settings;
+pub mod suggest;
 pub mod tabs;
 pub mod text;
 pub mod wire;

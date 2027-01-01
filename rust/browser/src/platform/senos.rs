@@ -10,6 +10,9 @@ use browser_core::event::{Button, Event, Key, Modifiers};
 
 use super::{Folder, Window};
 
+#[path = "senos_system.rs"]
+mod system;
+
 // System call numbers (include/c3os_syscall.h).
 const WIN_FD: c_long = 0x100A;
 const WIN_CREATE: c_long = 0x1010;
@@ -27,6 +30,10 @@ const SBX_FILES_DOCUMENTS: c_long = 0;
 const SBX_FILES_DOWNLOADS: c_long = 12;
 const SBX_FILES_DESKTOP: c_long = 13;
 const WIN_SET_FULLSCREEN: c_long = 0x103D;
+/// `WIN_CTL` 15: `win_set_cursor`.
+const CTL_CURSOR: c_long = 15;
+/// `WIN_EV_FILE_PICKED`.
+const EV_FILE_PICKED: u8 = 25;
 const SHOW_IN_FILES: c_long = 0x103F;
 const SBX_ALLOW: c_long = 1;
 /// `handoff_take` (include/handoff.h; MeoOS docs/handoff.md).
@@ -103,7 +110,12 @@ struct SysPage {
 pub fn screen_size() -> (i32, i32) {
     let page = SYSPAGE as *const SysPage;
     // SAFETY: The kernel maps the page read-only into every process.
-    unsafe { ((&raw const (*page).screen_w).read_volatile(), (&raw const (*page).screen_h).read_volatile()) }
+    unsafe {
+        (
+            (&raw const (*page).screen_w).read_volatile(),
+            (&raw const (*page).screen_h).read_volatile(),
+        )
+    }
 }
 
 /// The width of the strip of the window's pixels that the display server draws its frame line over: its
@@ -226,6 +238,7 @@ pub struct SenosWindow {
     /// Where the pointer was last: a scroll event does not say.
     pointer: (i32, i32),
     start: Instant,
+    zone: system::Zone,
 }
 
 impl SenosWindow {
@@ -245,7 +258,19 @@ impl SenosWindow {
             h: height + BAR_ROWS + 1,
         };
         // SAFETY: The options, whose title is NUL-terminated, and a place for the surface.
-        let mut id = unsafe { call(WIN_CREATE_EX, [(&raw const options) as c_long, (&raw mut surface) as c_long, 0, 0, 0, 0]) };
+        let mut id = unsafe {
+            call(
+                WIN_CREATE_EX,
+                [
+                    (&raw const options) as c_long,
+                    (&raw mut surface) as c_long,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        };
         let title_tabs = id >= 0;
         if !title_tabs {
             // SAFETY: A NUL-terminated title and a place for the surface.
@@ -283,6 +308,7 @@ impl SenosWindow {
             received: String::new(),
             pointer: (0, 0),
             start: Instant::now(),
+            zone: system::Zone::default(),
         };
         let bar = if title_tabs { BAR_ROWS } else { 0 };
         let (min_w, min_h) = (MIN_SIZE.0 + 2, MIN_SIZE.1 + bar + 1);
@@ -378,6 +404,7 @@ impl SenosWindow {
             EV_FOCUS => Event::Focus(raw.down != 0),
             EV_THEME => Event::Theme { dark: raw.down != 0 },
             EV_HANDOFF => Event::Link,
+            EV_FILE_PICKED => Event::FilePicked,
             EV_MENU => Event::Menu(raw.key),
             EV_RESIZE => {
                 let mut surface = Surface::default();
@@ -426,8 +453,28 @@ impl Window for SenosWindow {
         (self.surface.w - 2 * self.edge, self.surface.h - self.edge)
     }
 
+    fn set_pointer(&mut self, shape: i32) {
+        self.control(CTL_CURSOR, [shape.into(), 0, 0, 0]);
+    }
+
+    fn pick_file(&mut self, endings: &str) -> bool {
+        system::pick_file(self.id, endings)
+    }
+
+    fn take_file(&mut self) -> Option<(std::fs::File, String)> {
+        system::take_file(self.id)
+    }
+
+    fn utc_offset(&mut self, utc: u64) -> i64 {
+        self.zone.offset(utc)
+    }
+
     fn title_bar(&self) -> i32 {
-        if self.title_tabs && !self.full_screen { BAR_ROWS } else { 0 }
+        if self.title_tabs && !self.full_screen {
+            BAR_ROWS
+        } else {
+            0
+        }
     }
 
     fn frame_edge(&self) -> i32 {
@@ -487,7 +534,9 @@ impl Window for SenosWindow {
                 drop(unsafe { OwnedFd::from_raw_fd(item.fd) });
                 continue;
             }
-            let text = data.get(..item.bytes as usize).and_then(|text| std::str::from_utf8(text).ok());
+            let text = data
+                .get(..item.bytes as usize)
+                .and_then(|text| std::str::from_utf8(text).ok());
             if item.verb == HANDOFF_OPEN
                 && item.kind.starts_with(LINK_TYPE)
                 && let Some(link) = text.and_then(browser_core::address::handed_link)

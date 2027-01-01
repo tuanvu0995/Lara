@@ -11,15 +11,18 @@ use crate::theme::{self, Theme};
 pub fn draw_menu(painter: &mut Painter<'_>, t: &Theme, menu: &Menu) {
     painter.boxed(menu.area, 0, t.menu_bg, t.line);
     for (index, (area, row)) in menu.row_areas().enumerate() {
-        let Row::Item {
-            label,
-            shortcut,
-            enabled,
-            ..
-        } = row
-        else {
-            painter.fill(area, t.line);
-            continue;
+        let (label, shortcut, enabled) = match row {
+            Row::Item {
+                label,
+                shortcut,
+                enabled,
+                ..
+            } => (*label, *shortcut, *enabled),
+            Row::Named(name, _) => (name.as_str(), "", true),
+            Row::Separator => {
+                painter.fill(area, t.line);
+                continue;
+            }
         };
         let highlighted = menu.highlight == Some(index);
         let (color, hint) = match (highlighted, enabled) {
@@ -53,7 +56,14 @@ fn draw_keys(painter: &mut Painter<'_>, keys: &str, inner: Rect, color: u32) {
             painter.text(SMALL, x + PAW + PAW_GAP, inner.y, inner.h, rest, color);
         }
         _ => {
-            painter.text(SMALL, inner.x + inner.w - keys.len() as i32 * advance, inner.y, inner.h, keys, color);
+            painter.text(
+                SMALL,
+                inner.x + inner.w - keys.len() as i32 * advance,
+                inner.y,
+                inner.h,
+                keys,
+                color,
+            );
         }
     }
 }

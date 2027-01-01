@@ -20,11 +20,15 @@ use crate::theme::{self, METRICS, Theme};
 /// The sizes a page can be zoomed to, in percent.
 const ZOOM_STEPS: [u32; 12] = [50, 67, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 
+mod asks;
 mod clipboard;
 mod downloads;
 mod find;
 mod menus;
+mod more;
+mod own_pages;
 pub mod settings;
+mod suggest;
 mod title_bar;
 mod top_menus;
 
@@ -33,6 +37,7 @@ use browser_core::search;
 use browser_core::settings::Settings;
 use browser_core::wire;
 use clipboard::{Edit, Reader};
+use own_pages::Own;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -41,8 +46,10 @@ struct Tab {
     view: u64,
     /// Something was loaded into it.
     used: bool,
-    /// It shows the browser's settings in place of a page.
-    settings: bool,
+    /// The page of the browser itself that it shows in place of a site.
+    page: Option<Own>,
+    /// The address that the history last took from it.
+    recorded: String,
     /// When the load that is running, or the last one, began.
     load_started: Option<Instant>,
     /// The URL that failed and why, once it has been found out.
@@ -93,6 +100,8 @@ pub struct App<W: Window> {
     page_full_screen: Option<u64>,
     /// The spec of the top bar's menus last given to the system.
     menus: String,
+    /// Questions of pages, suggestions, history, bookmarks, tooltips and the pointer (`more.rs`).
+    more: more::More,
     dirty: bool,
     /// The part of the front page's picture that changed since it was last shown, while nothing else did.
     page_damage: Option<[i32; 4]>,
@@ -149,10 +158,12 @@ impl<W: Window> App<W> {
             title: String::new(),
             page_full_screen: None,
             menus: String::new(),
+            more: more::More::default(),
             dirty: true,
             page_damage: None,
             quit: false,
         };
+        app.load_more();
         for url in urls {
             let url = address::to_url(url).ok_or_else(|| format!("not an address: {url}"))?;
             app.new_tab()?;
@@ -175,7 +186,7 @@ impl<W: Window> App<W> {
             while let Some(event) = self.window.next_event() {
                 self.handle(event)?;
                 if self.quit {
-                    return Ok(());
+                    break;
                 }
             }
             for event in self.engine.receive()? {
@@ -192,8 +203,11 @@ impl<W: Window> App<W> {
             if self.quit {
                 break;
             }
+            self.finish_copy()?;
+            self.sync_more();
             if self.dirty {
                 self.save_tabs();
+                self.refresh_own();
                 self.draw();
                 self.dirty = false;
                 self.page_damage = None;
@@ -207,10 +221,18 @@ impl<W: Window> App<W> {
                 continue;
             }
             let diagnoser = self.diagnoser.as_ref().map_or(-1, Diagnoser::wake_fd);
-            let held = self.engine.next_answer();
-            wait(&[self.window.fd(), self.engine.wake_fd(), diagnoser], held)?;
+            let held = [self.engine.next_answer(), self.more_wait()]
+                .into_iter()
+                .flatten()
+                .min();
+            wait(
+                &[self.window.fd(), self.engine.wake_fd(), diagnoser, self.copy_fd()],
+                held,
+            )?;
             self.engine.answer_frames()?;
         }
+        self.save_now();
+        self.clear_uploads();
         Ok(())
     }
 
@@ -243,7 +265,9 @@ impl<W: Window> App<W> {
                 &METRICS,
             )
         };
-        if self.finding.is_some() {
+        if self.tabs.active().is_some_and(|tab| tab.page.is_some()) {
+            self.layout.without_toolbar();
+        } else if self.finding.is_some() {
             self.layout.add_find_bar(&METRICS);
         }
         self.dirty = true;
@@ -290,7 +314,12 @@ impl<W: Window> App<W> {
                 self.engine.leave_full_screen(view)?;
             }
             let typed = self.editing.as_ref().is_some_and(|line| !line.text().is_empty());
-            if typed || self.tabs.active().is_none_or(|tab| tab.used || tab.settings) {
+            if typed
+                || self
+                    .tabs
+                    .active()
+                    .is_none_or(|tab| tab.used || tab.page.is_some())
+            {
                 self.new_tab()?;
             }
             self.load(&url)?;
@@ -321,6 +350,7 @@ impl<W: Window> App<W> {
             self.editing = None;
             self.invalid_address = false;
             self.held = None;
+            self.more.asks.own = None;
         }
         self.engine
             .set_focus(view, self.focused && self.editing.is_none())
@@ -337,6 +367,7 @@ impl<W: Window> App<W> {
         let Some(tab) = self.tabs.close(index) else {
             return Ok(());
         };
+        self.forget_asks(tab.view);
         self.engine.destroy_view(tab.view)?;
         if self.tabs.is_empty() {
             self.quit = true;
@@ -350,7 +381,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         tab.used = true;
-        tab.settings = false;
+        let was_own = tab.page.take().is_some();
         // Asked for again: what was found out about an earlier try no longer holds.
         tab.failed = None;
         tab.load_started = Some(Instant::now());
@@ -359,11 +390,18 @@ impl<W: Window> App<W> {
             // A page on this machine: the system asks the user once for its folder, as for a download.
             self.window.may_read_files(folder);
         }
+        if was_own {
+            self.own_changed()?;
+        }
         self.leave_address()?;
         self.engine.load(view, url)
     }
 
     fn edit_address(&mut self) -> Result<(), Error> {
+        // The browser's own pages have no address field: a new tab has one.
+        if self.tabs.active().is_some_and(|tab| tab.page.is_some()) {
+            return self.new_tab();
+        }
         let mut line = LineEdit::default();
         if let Some(view) = self.view() {
             line.set(self.engine.view(view).map_or("", |view| view.url.as_str()));
@@ -416,7 +454,7 @@ impl<W: Window> App<W> {
             return Ok(());
         };
         let (view, used) = (tab.view, tab.used);
-        if tab.settings {
+        if tab.page.is_some() {
             return Ok(());
         }
         if self.engine.view(view).is_some_and(|state| !state.is_loading) {
@@ -450,7 +488,7 @@ impl<W: Window> App<W> {
 
     fn cover(&self) -> PageCover {
         match self.tabs.active() {
-            Some(tab) if tab.settings => PageCover::Settings,
+            Some(tab) if tab.page.is_some() => PageCover::Own,
             Some(tab) if !tab.used => PageCover::Empty,
             Some(_) if !self.engine.is_present() => PageCover::NoEngine,
             Some(tab) => match self.engine.view(tab.view) {
@@ -489,7 +527,11 @@ impl<W: Window> App<W> {
     }
 
     fn handle(&mut self, event: Event) -> Result<(), Error> {
+        if self.more_event(&event)? {
+            return Ok(());
+        }
         match event {
+            Event::FilePicked => {}
             Event::Close => self.quit = true,
             Event::Clipboard => self.clipboard_arrived()?,
             Event::Redraw => self.dirty = true,
@@ -602,7 +644,7 @@ impl<W: Window> App<W> {
         let cover = self.cover();
         let has_button = !matches!(
             cover,
-            PageCover::None | PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+            PageCover::None | PageCover::Empty | PageCover::Own | PageCover::NoEngine
         );
         if has_button && target == Target::Page {
             let on_button = chrome::message_button(self.layout.page, cover).contains(x, y);
@@ -683,12 +725,7 @@ impl<W: Window> App<W> {
                     self.held = Some(button);
                     self.send_pointer(wire::POINTER_DOWN, x, y, Some(button), modifiers)?;
                 }
-                PageCover::Empty | PageCover::NoEngine => {}
-                PageCover::Settings => {
-                    if button == Button::Left {
-                        self.settings_press(x, y);
-                    }
-                }
+                PageCover::Empty | PageCover::NoEngine | PageCover::Own => {}
                 cover => {
                     if button == Button::Left
                         && chrome::message_button(self.layout.page, cover).contains(x, y)
@@ -774,7 +811,7 @@ impl<W: Window> App<W> {
                     && key == Key::Enter
                     && !matches!(
                         self.cover(),
-                        PageCover::Empty | PageCover::Settings | PageCover::NoEngine
+                        PageCover::Empty | PageCover::Own | PageCover::NoEngine
                     ) =>
             {
                 self.press_message_button()
@@ -792,6 +829,8 @@ impl<W: Window> App<W> {
             Key::Char('l' | 'L') if ctrl => self.edit_address()?,
             Key::Char('r' | 'R') if ctrl => self.reload_or_stop()?,
             Key::Char('j' | 'J') if ctrl => self.toggle_downloads(),
+            Key::Char('h' | 'H') if ctrl => self.open_own(Own::History)?,
+            Key::Char('o' | 'O') if ctrl && shift => self.open_own(Own::Bookmarks)?,
             Key::Char('f' | 'F') if ctrl => self.open_find()?,
             Key::Function(3) if self.finding.is_some() => {
                 self.find_step(if shift { Find::Previous } else { Find::Next })?
@@ -876,7 +915,9 @@ impl<W: Window> App<W> {
                 });
             }
             EngineEvent::Painted(..) => {}
+            EngineEvent::Report(view, kind, value, text) => self.engine_report(view, kind, value, text)?,
             EngineEvent::Changed(view) => {
+                self.remember(view);
                 self.check_failure(view);
                 self.dirty = true;
             }
@@ -968,7 +1009,7 @@ impl<W: Window> App<W> {
             .map(|tab| {
                 let state = self.engine.view(tab.view);
                 let title = match state {
-                    _ if tab.settings => "Settings",
+                    _ if tab.page.is_some() => tab.page.map_or("", Own::title),
                     _ if !tab.used => "New tab",
                     Some(state) if state.failure.is_some() => address::show(&state.url, None).host,
                     Some(state) if !state.title.is_empty() => &state.title,
@@ -977,11 +1018,19 @@ impl<W: Window> App<W> {
                 };
                 title_bar::Label {
                     title: title.to_owned(),
-                    loading: !tab.settings && state.is_some_and(|state| state.is_loading),
-                    settings: tab.settings,
-                    icon: state
-                        .filter(|state| tab.used && !tab.settings && state.failure.is_none())
-                        .and_then(|state| state.icon.clone()),
+                    loading: tab.page.is_none() && state.is_some_and(|state| state.is_loading),
+                    own: tab.page.and_then(Own::icon),
+                    icon: match tab.page {
+                        Some(Own::Bookmarks) => Some(crate::glyphs::pixels(
+                            &crate::glyphs::STAR,
+                            wire::ICON_SIDE,
+                            self.theme.text,
+                        )),
+                        Some(_) => None,
+                        None => state
+                            .filter(|state| tab.used && state.failure.is_none())
+                            .and_then(|state| state.icon.clone()),
+                    },
                 }
             })
             .collect()
@@ -997,6 +1046,7 @@ impl<W: Window> App<W> {
         }
         if self.canvas.len() != width as usize * height as usize
             || self.cover() != PageCover::None
+            || self.has_overlay()
             || self.menu.is_some()
             || self.downloads.open
             || self.list_open()
@@ -1069,10 +1119,13 @@ impl<W: Window> App<W> {
             .map(|label| TabLabel {
                 title: &label.title,
                 loading: label.loading,
-                settings: label.settings,
+                own: label.own,
             })
             .collect();
-        let used = self.tabs.active().is_some_and(|tab| tab.used && !tab.settings);
+        let used = self
+            .tabs
+            .active()
+            .is_some_and(|tab| tab.used && tab.page.is_none());
         let title = tabs
             .get(self.tabs.active_index())
             .map_or("", |tab| tab.title)
@@ -1091,10 +1144,11 @@ impl<W: Window> App<W> {
             invalid_address: self.invalid_address,
             menu_open: self.downloads.open || self.main_menu_open(),
             downloading: self.downloads.jobs.running_percent(),
-            settings: self.settings,
+            star: self.star_area(),
+            starred: self.starred(),
         };
         let progress = view
-            .filter(|view| view.is_loading && cover != PageCover::Settings)
+            .filter(|view| view.is_loading && cover != PageCover::Own)
             .map_or(0, |view| view.step.percent());
         let link = view
             .and_then(|view| view.hovered_link.as_deref())
@@ -1106,8 +1160,10 @@ impl<W: Window> App<W> {
             chrome.draw_bars(&mut painter);
             chrome.draw_over_page(&mut painter, cover, progress, link);
             self.draw_find(&mut painter, &chrome);
+            self.draw_own_page(&mut painter);
             self.draw_title_bar(&mut painter, &labels);
         }
+        self.draw_more(&mut painter);
         if let Some(menu) = &self.menu {
             popup::draw_menu(&mut painter, self.theme, menu);
         }

@@ -4,18 +4,18 @@ use browser_core::address::{self, Failure, Security};
 use browser_core::layout::{Layout, Rect, Target};
 use browser_core::line_edit::LineEdit;
 use browser_core::load_error::{self, Reason};
-use browser_core::settings::{Panel, Settings};
 use browser_core::text::fit;
 
-use crate::app::settings::HAS_GPU;
 use crate::gfx::{self, BODY, BOLD, Painter, SMALL};
+use crate::glyphs;
 use crate::theme::{self, Theme};
 
 /// What one tab shows in the strip.
 pub struct TabLabel<'a> {
     pub title: &'a str,
     pub loading: bool,
-    pub settings: bool,
+    /// The system icon of a page of the browser itself.
+    pub own: Option<&'static str>,
 }
 
 /// What covers the page area.
@@ -25,8 +25,8 @@ pub enum PageCover {
     None,
     /// A tab with nothing loaded.
     Empty,
-    /// The Settings tab.
-    Settings,
+    /// A page of the browser itself, which the app draws (`app/own_pages.rs`).
+    Own,
     /// There is no engine to load the address with.
     NoEngine,
     /// The page's process ended.
@@ -57,8 +57,13 @@ pub struct Chrome<'a> {
     pub menu_open: bool,
     /// How far the running downloads are, in percent.
     pub downloading: Option<i32>,
-    pub settings: Settings,
+    /// The star at the end of the address field; empty where there is none.
+    pub star: Rect,
+    pub starred: bool,
 }
+
+/// The width of the star's part of the address field.
+pub const STAR_W: i32 = 20;
 
 /// The message under a field that does not hold an address.
 const INVALID_ADDRESS: &str = "Not an address";
@@ -186,10 +191,10 @@ impl Chrome<'_> {
                 w: 10,
                 ..whole
             };
-            let mark = match (label.settings, label.loading) {
-                (true, _) => "quick",
-                (false, true) => "clock",
-                (false, false) => "globe",
+            let mark = match (label.own, label.loading) {
+                (Some(icon), _) => icon,
+                (None, true) => "clock",
+                (None, false) => "globe",
             };
             painter.icon(mark, icon, color);
             let text_x = icon.x + icon.w + theme::SP3;
@@ -273,7 +278,14 @@ impl Chrome<'_> {
         }
     }
 
-    pub(crate) fn button(&self, painter: &mut Painter<'_>, area: Rect, icon: &str, target: Target, enabled: bool) {
+    pub(crate) fn button(
+        &self,
+        painter: &mut Painter<'_>,
+        area: Rect,
+        icon: &str,
+        target: Target,
+        enabled: bool,
+    ) {
         let t = self.theme;
         let (fill, border, color) = match (enabled, self.hover == target) {
             (false, _) => (t.button_disabled, t.button_disabled_line, t.on_button_disabled),
@@ -286,6 +298,9 @@ impl Chrome<'_> {
 
     fn draw_address(&self, painter: &mut Painter<'_>) {
         let (t, field) = (self.theme, self.layout.address);
+        if field.w == 0 {
+            return;
+        }
         let border = match (self.invalid_address, self.editing) {
             (true, _) => t.text_red,
             (false, Some(_)) => t.text_pink,
@@ -295,19 +310,23 @@ impl Chrome<'_> {
         if self.editing.is_some() {
             painter.ring(field, theme::RADIUS, theme::FOCUS_RING, border);
         }
-        let inner = address_text_area(field);
+        let mut inner = address_text_area(field);
+        inner.w -= self.star.w;
         let mut x = inner.x;
         let right = inner.x + inner.w;
         painter.clip(inner);
         let advance = gfx::advance(SMALL);
-        let settings = self.tabs.get(self.active).is_some_and(|tab| tab.settings);
+        const PLACEHOLDER: &str = "Search or type an address";
+        let magnifier = Rect { x, w: 10, ..field };
         match self.editing {
             Some(line) => {
+                glyphs::draw(painter, &glyphs::SEARCH, magnifier, t.dim);
+                x += magnifier.w + theme::SP3;
                 let cells = ((right - x).max(0) / advance) as usize;
                 let first = line.scroll(cells);
                 let caret_y = field.y + (field.h - theme::CARET_H) / 2;
                 if line.is_empty() {
-                    painter.text(SMALL, x, field.y, field.h, "Address", t.dim);
+                    painter.text(SMALL, x, field.y, field.h, PLACEHOLDER, t.dim);
                 } else if line.all_selected() {
                     let shown = line.len().min(cells) as i32;
                     let selection = Rect {
@@ -334,9 +353,6 @@ impl Chrome<'_> {
                     );
                 }
             }
-            None if settings => {
-                painter.text(SMALL, x, field.y, field.h, "Settings", t.text);
-            }
             None if !self.url.is_empty() => {
                 let shown = address::show(self.url, self.failure);
                 let mark = Rect { x, w: 10, ..field };
@@ -353,10 +369,16 @@ impl Chrome<'_> {
                 painter.text(SMALL, x, field.y, field.h, shown.rest, t.dim);
             }
             None => {
-                painter.text(SMALL, x, field.y, field.h, "Address", t.dim);
+                glyphs::draw(painter, &glyphs::SEARCH, magnifier, t.dim);
+                x += magnifier.w + theme::SP3;
+                painter.text(SMALL, x, field.y, field.h, PLACEHOLDER, t.dim);
             }
         }
         painter.unclip();
+        if self.star.w > 0 {
+            let color = if self.starred { t.text_pink } else { t.dim };
+            glyphs::draw(painter, &glyphs::STAR, self.star, color);
+        }
     }
 
     /// What is drawn over the page area after the page: its replacement, the progress line, the address
@@ -375,7 +397,7 @@ impl Chrome<'_> {
                 painter.fill(page, t.bg);
                 painter.large_icon("logo", page, t.line);
             }
-            PageCover::Settings => self.draw_settings(painter),
+            PageCover::Own => painter.fill(page, t.bg),
             PageCover::NoEngine => {
                 self.draw_message(painter, "No web engine yet", "Pages cannot be shown", cover)
             }
@@ -391,72 +413,14 @@ impl Chrome<'_> {
                 self.draw_message(painter, "Connection not private", &text, cover);
             }
         }
-        draw_page_notes(painter, t, self.layout, progress_percent, link, self.invalid_address);
-    }
-
-    /// The Settings tab: one panel.
-    fn draw_settings(&self, painter: &mut Painter<'_>) {
-        let (t, page) = (self.theme, self.layout.page);
-        let panel = Panel::new(page, HAS_GPU);
-        painter.fill(page, t.bg);
-        painter.ring(panel.frame, 0, theme::METRICS.border, t.line);
-        let name = "General";
-        let width = name.len() as i32 * gfx::advance(SMALL) + 2 * theme::SP2;
-        let legend = Rect {
-            w: width,
-            ..panel.legend
-        };
-        painter.fill(legend, t.bg);
-        painter.text(
-            SMALL,
-            legend.x + theme::SP2,
-            legend.y,
-            legend.h,
-            name,
-            t.text_teal,
+        draw_page_notes(
+            painter,
+            t,
+            self.layout,
+            progress_percent,
+            link,
+            self.invalid_address,
         );
-        let row = panel.search_row;
-        painter.text(BODY, row.x, row.y, row.h, "Search engine", t.text);
-        let choice = panel.search;
-        painter.boxed(choice, theme::RADIUS, t.surface, t.line);
-        let inner = address_text_area(choice);
-        let engine = self.settings.search.name();
-        painter.text(SMALL, inner.x, inner.y, inner.h, engine, t.text);
-        let arrow = inner.x + inner.w - gfx::advance(SMALL);
-        painter.text(SMALL, arrow, inner.y, inner.h, "v", t.dim);
-        let row = panel.reopen_row;
-        painter.text(BODY, row.x, row.y, row.h, "Reopen tabs at start", t.text);
-        self.draw_switch(painter, panel.reopen, self.settings.reopen);
-        if let Some((row, switch)) = panel.gpu {
-            let name = "Use graphics card";
-            painter.text(BODY, row.x, row.y, row.h, name, t.text);
-            let note = row.x + name.len() as i32 * gfx::advance(BODY) + theme::SP2;
-            painter.text(SMALL, note, row.y, row.h, "from the next start", t.dim);
-            self.draw_switch(painter, switch, self.settings.gpu);
-        }
-    }
-
-    fn draw_switch(&self, painter: &mut Painter<'_>, switch: Rect, on: bool) {
-        let t = self.theme;
-        let (fill, border) = if on {
-            (theme::PINK, theme::PINK)
-        } else {
-            (t.surface, t.line)
-        };
-        painter.boxed(switch, switch.h / 2, fill, border);
-        let size = switch.h - 2 * theme::METRICS.border;
-        let knob = Rect {
-            x: if on {
-                switch.x + switch.w - theme::METRICS.border - size
-            } else {
-                switch.x + theme::METRICS.border
-            },
-            y: switch.y + theme::METRICS.border,
-            w: size,
-            h: size,
-        };
-        let color = if on { t.on_accent } else { t.dim };
-        painter.boxed(knob, size / 2, color, color);
     }
 
     fn host(&self) -> &str {

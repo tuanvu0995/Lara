@@ -248,6 +248,11 @@ void lara_view_resize(WPEView *wpe_view, uint32_t id, int width, int height)
     wpe_view_resized(wpe_view, width, height);
 }
 
+static void lara_view_set_cursor(WPEView *wpe_view, const char *name)
+{
+    lara_send(LARA_CURSOR, LARA_VIEW(wpe_view)->id, 0, 0, 0, 0, name ? name : "", -1);
+}
+
 static void lara_view_finalize(GObject *object)
 {
     LaraView *view = LARA_VIEW(object);
@@ -270,6 +275,7 @@ static void lara_view_class_init(LaraViewClass *klass)
     G_OBJECT_CLASS(klass)->constructed = lara_view_constructed;
     G_OBJECT_CLASS(klass)->finalize = lara_view_finalize;
     WPE_VIEW_CLASS(klass)->render_buffer = lara_view_render_buffer;
+    WPE_VIEW_CLASS(klass)->set_cursor_from_name = lara_view_set_cursor;
 }
 
 static void lara_view_init(LaraView *view) { (void)view; }

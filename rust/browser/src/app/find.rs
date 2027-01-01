@@ -18,6 +18,9 @@ const TEXT_PAD: i32 = 6;
 
 impl<W: Window> App<W> {
     pub(super) fn open_find(&mut self) -> Result<(), Error> {
+        if self.tabs.active().is_some_and(|tab| tab.page.is_some()) {
+            return Ok(());
+        }
         self.editing = None;
         let opened = self.finding.is_none();
         self.finding.get_or_insert_with(LineEdit::default).select_all();

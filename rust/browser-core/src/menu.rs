@@ -6,6 +6,8 @@ use crate::layout::Rect;
 use crate::search::Engine;
 
 pub const WIDTH: i32 = 184;
+/// The menu of the toolbar's button, as the design draws it.
+pub const MAIN_WIDTH: i32 = 264;
 pub const ROW_H: i32 = 22;
 /// The space above the first row and under the last one, inside the border.
 const PAD_Y: i32 = 4;
@@ -26,9 +28,17 @@ pub enum Command {
     Paste,
     PasteAndOpen,
     NewTab,
+    History,
+    Bookmarks,
     Downloads,
+    Find,
     Settings,
     Search(Engine),
+    /// Whether the tabs of the last run are opened at start.
+    Reopen(bool),
+    /// The folder of the bookmark being edited; empty for none.
+    Folder(String),
+    BookmarkLink(String),
     OpenInNewTab(String),
     /// Downloads what is at the address.
     Save(String),
@@ -41,6 +51,8 @@ pub enum Command {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// A row whose label the user gave.
+    Named(String, Command),
     Item {
         label: &'static str,
         shortcut: &'static str,
@@ -94,6 +106,7 @@ pub fn link(url: &str) -> Vec<Row> {
     rows.push(item("Copy link", "", Command::CopyText(url.to_owned())));
     if opens(url) {
         rows.push(item("Save link", "", Command::Save(url.to_owned())));
+        rows.push(item("Bookmark link", "", Command::BookmarkLink(url.to_owned())));
     }
     rows
 }
@@ -115,7 +128,11 @@ pub fn main() -> Vec<Row> {
     vec![
         item("New tab", "Ctrl+T", Command::NewTab),
         Row::Separator,
+        item("History", "Ctrl+H", Command::History),
+        item("Bookmarks", "Ctrl+Shift+O", Command::Bookmarks),
         item("Downloads", "Ctrl+J", Command::Downloads),
+        Row::Separator,
+        item("Find in page", "Ctrl+F", Command::Find),
         Row::Separator,
         item("Settings", "", Command::Settings),
     ]
@@ -127,6 +144,25 @@ pub fn engines() -> Vec<Row> {
         .into_iter()
         .map(|engine| item(engine.name(), "", Command::Search(engine)))
         .collect()
+}
+
+/// The choices of the "On start" drop-down.
+pub fn on_start() -> Vec<Row> {
+    vec![
+        item("Last tabs", "", Command::Reopen(true)),
+        item("New tab", "", Command::Reopen(false)),
+    ]
+}
+
+/// The folders a bookmark can be in.
+pub fn folders(names: &[String]) -> Vec<Row> {
+    let mut rows = vec![item("No folder", "", Command::Folder(String::new()))];
+    rows.extend(
+        names
+            .iter()
+            .map(|name| Row::Named(name.clone(), Command::Folder(name.clone()))),
+    );
+    rows
 }
 
 /// Text that is selected in a page and cannot be edited.
@@ -187,7 +223,7 @@ pub struct Menu {
 
 fn row_height(row: &Row) -> i32 {
     match row {
-        Row::Item { .. } => ROW_H,
+        Row::Item { .. } | Row::Named(..) => ROW_H,
         Row::Separator => SEPARATOR_H,
     }
 }
@@ -196,6 +232,11 @@ impl Menu {
     /// A menu whose corner is at (`x`, `y`), moved as far as needed to lie inside a window of `width` x
     /// `height`: to the other side of the point where that fits, to the edge otherwise.
     pub fn at(rows: Vec<Row>, x: i32, y: i32, width: i32, height: i32) -> Self {
+        Self::sized(rows, x, y, WIDTH, width, height)
+    }
+
+    /// The same, `w` wide.
+    pub fn sized(rows: Vec<Row>, x: i32, y: i32, w: i32, width: i32, height: i32) -> Self {
         let h = 2 * (PAD_Y + BORDER) + rows.iter().map(row_height).sum::<i32>();
         let place = |start: i32, size: i32, room: i32| {
             if start + size <= room {
@@ -208,9 +249,9 @@ impl Menu {
         };
         Self {
             area: Rect {
-                x: place(x, WIDTH, width),
+                x: place(x, w, width),
                 y: place(y, h, height),
-                w: WIDTH,
+                w,
                 h,
             },
             rows,
@@ -223,7 +264,7 @@ impl Menu {
         let mut y = self.area.y + BORDER + PAD_Y;
         self.rows.iter().map(move |row| {
             let (top, h) = match row {
-                Row::Item { .. } => (y, ROW_H),
+                Row::Item { .. } | Row::Named(..) => (y, ROW_H),
                 Row::Separator => (y + SEPARATOR_GAP, 1),
             };
             y += row_height(row);
@@ -238,7 +279,10 @@ impl Menu {
     }
 
     fn chooses(&self, index: usize) -> bool {
-        matches!(self.rows.get(index), Some(Row::Item { enabled: true, .. }))
+        matches!(
+            self.rows.get(index),
+            Some(Row::Item { enabled: true, .. } | Row::Named(..))
+        )
     }
 
     /// The row at a point that can be chosen.
@@ -272,7 +316,8 @@ impl Menu {
                 command,
                 enabled: true,
                 ..
-            }) => Some(command.clone()),
+            })
+            | Some(Row::Named(_, command)) => Some(command.clone()),
             _ => None,
         }
     }
@@ -286,7 +331,7 @@ mod tests {
         rows.iter()
             .filter_map(|row| match row {
                 Row::Item { label, .. } => Some(*label),
-                Row::Separator => None,
+                Row::Named(..) | Row::Separator => None,
             })
             .collect()
     }
@@ -295,7 +340,7 @@ mod tests {
     fn a_link_the_browser_must_not_open_can_only_be_copied() {
         assert_eq!(
             labels(&link("https://a.example/")),
-            ["Open in new tab", "Copy link", "Save link"]
+            ["Open in new tab", "Copy link", "Save link", "Bookmark link"]
         );
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());

@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 1
+#define LARA_PROTOCOL 2
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -43,6 +43,10 @@ enum {
     LARA_UNFULLSCREEN, /* the window left full screen: so does the page */
     LARA_ZOOM,        /* percent: the page's size, 100 as made */
     LARA_FIND,        /* LARA_FIND_*; text: what to find (LARA_FIND_TEXT) */
+    LARA_ANSWER,      /* the answer to LARA_ASK: its request number, 1 accepted or 0, the chosen row (LARA_ASK_SELECT,
+                       * -1 none); text: the typed text (prompt), "name\npassword" (auth), the file's path (file) */
+    LARA_SUGGEST,     /* serial; text: the https address of a search engine's suggestions */
+    LARA_CLEAR,       /* forget cookies, site data and caches */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };
@@ -73,6 +77,23 @@ enum {
     LARA_WHERE,       /* download id: may it go to the Downloads folder? lara asks the user's permission once */
     LARA_FULLSCREEN,  /* 1: the page shows something full screen (a video), 0: no longer */
     LARA_FOUND,       /* how many times the text of LARA_FIND is in the page (0: none) */
+    LARA_ASK,         /* a page or a server asks and waits: LARA_ASK_*, request number, one more value; text: below */
+    LARA_ASK_GONE,    /* the view's question is no longer asked */
+    LARA_CURSOR,      /* text: the CSS name of the pointer's shape over the page */
+    LARA_TOOLTIP,     /* text: the title of what is under the pointer, empty for none */
+    LARA_SUGGESTIONS, /* serial; text: the answer to LARA_SUGGEST as the engine sent it (JSON) */
+};
+
+/* LARA_ASK: value[2] and the text */
+enum {
+    LARA_ASK_ALERT,   /* text: the message */
+    LARA_ASK_CONFIRM, /* the same */
+    LARA_ASK_PROMPT,  /* value[2]: the message's bytes; text: the message, then the default answer */
+    LARA_ASK_LEAVE,   /* the page asks before it is left; text: the message */
+    LARA_ASK_AUTH,    /* value[2]: 1 the name or password before was wrong; text: host, newline, realm */
+    LARA_ASK_SELECT,  /* a drop-down list; value[2]: its rows; text: "x y width height\n" (the field, in the page), then
+                       * one line per row: '*' chosen, '-' disabled, '#' group name or ' ', then the label */
+    LARA_ASK_FILE,    /* a file for the page; text: the endings the page takes, comma separated, or "" */
 };
 
 #define LARA_ICON_SIDE 12

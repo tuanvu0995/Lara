@@ -23,6 +23,7 @@ struct download {
 static WPEDisplay *display;
 static WebKitNetworkSession *session;
 static WebKitSettings *settings;
+static WebKitUserContentManager *content;
 static GHashTable *views;     /* id -> struct view */
 static GHashTable *downloads; /* id -> struct download */
 static uint32_t last_opened = LARA_OPENED_BASE;
@@ -188,36 +189,12 @@ static gboolean on_context_menu(WebKitWebView *web, WebKitContextMenu *menu, Web
     return TRUE;
 }
 
-/* Questions that lara cannot ask yet are refused, so that no page waits forever (docs/browser.md). */
-static gboolean on_dialog(WebKitWebView *web, WebKitScriptDialog *dialog, struct view *view)
-{
-    (void)web;
-    (void)dialog;
-    (void)view;
-    return TRUE; /* closed without an answer: alert ends, confirm and prompt say no */
-}
-
+/* Permissions (camera, location, notifications) cannot be asked yet: refused, so that no page waits. */
 static gboolean on_permission(WebKitWebView *web, WebKitPermissionRequest *request, struct view *view)
 {
     (void)web;
     (void)view;
     webkit_permission_request_deny(request);
-    return TRUE;
-}
-
-static gboolean on_file_chooser(WebKitWebView *web, WebKitFileChooserRequest *request, struct view *view)
-{
-    (void)web;
-    (void)view;
-    webkit_file_chooser_request_cancel(request);
-    return TRUE;
-}
-
-static gboolean on_authenticate(WebKitWebView *web, WebKitAuthenticationRequest *request, struct view *view)
-{
-    (void)web;
-    (void)view;
-    webkit_authentication_request_cancel(request);
     return TRUE;
 }
 
@@ -284,9 +261,10 @@ static struct view *view_new(uint32_t id, WebKitWebView *related)
     struct view *view = g_new0(struct view, 1);
     view->on_gpu = lara_uses_gpu();
     view->id = id;
-    view->web = related ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings, NULL)
+    view->web = related ? g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related, "settings", settings,
+                                       "user-content-manager", content, NULL)
                         : g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "network-session", session,
-                                       "settings", settings, NULL);
+                                       "settings", settings, "user-content-manager", content, NULL);
     g_signal_connect(view->web, "notify::title", G_CALLBACK(on_title), view);
     g_signal_connect(view->web, "notify::page-icons", G_CALLBACK(on_page_icons), view);
     g_signal_connect(view->web, "notify::uri", G_CALLBACK(on_uri), view);
@@ -296,15 +274,13 @@ static struct view *view_new(uint32_t id, WebKitWebView *related)
     g_signal_connect(view->web, "web-process-terminated", G_CALLBACK(on_crashed), view);
     g_signal_connect(view->web, "mouse-target-changed", G_CALLBACK(on_hover), view);
     g_signal_connect(view->web, "context-menu", G_CALLBACK(on_context_menu), view);
-    g_signal_connect(view->web, "script-dialog", G_CALLBACK(on_dialog), view);
     g_signal_connect(view->web, "permission-request", G_CALLBACK(on_permission), view);
-    g_signal_connect(view->web, "run-file-chooser", G_CALLBACK(on_file_chooser), view);
-    g_signal_connect(view->web, "authenticate", G_CALLBACK(on_authenticate), view);
     g_signal_connect(view->web, "create", G_CALLBACK(on_create), view);
     g_signal_connect(view->web, "decide-policy", G_CALLBACK(on_policy), view);
     g_signal_connect(view->web, "enter-fullscreen", G_CALLBACK(on_enter_fullscreen), view);
     g_signal_connect(view->web, "leave-fullscreen", G_CALLBACK(on_leave_fullscreen), view);
     g_signal_connect(view->web, "close", G_CALLBACK(on_close), view);
+    lara_ask_attach(view->web, id);
     g_hash_table_insert(views, GUINT_TO_POINTER(id), view);
     return view;
 }
@@ -568,6 +544,14 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         else if (d && d->webkit) webkit_download_cancel(d->webkit);
         return;
     }
+    if (h->type == LARA_SUGGEST) {
+        lara_ask_suggest(v[0], text);
+        return;
+    }
+    if (h->type == LARA_CLEAR) {
+        lara_ask_clear();
+        return;
+    }
     struct view *view = view_of(h->view);
     if (!view) return;
     WebKitWebView *web = view->web;
@@ -600,7 +584,11 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         webkit_web_view_evaluate_javascript(web, "document.fullscreenElement && document.exitFullscreen()", -1, NULL,
                                             NULL, NULL, NULL, NULL);
         break;
-    case LARA_POINTER:   pointer(wpe, v); break;
+    case LARA_POINTER:
+        lara_ask_pointer_over(view->id);
+        pointer(wpe, v);
+        break;
+    case LARA_ANSWER:    lara_ask_answer(web, h, text); break;
     case LARA_SCROLL:
         /* WPE counts up and left as positive; one notch is one discrete step */
         deliver(wpe, wpe_event_scroll_new(wpe, WPE_INPUT_SOURCE_MOUSE, event_time(), modifiers_of(v[3]), -v[0], -v[1],
@@ -648,6 +636,8 @@ void lara_views_init(WPEDisplay *wpe_display, const char *data_dir, const char *
     webkit_website_data_manager_set_favicons_enabled(webkit_network_session_get_website_data_manager(session), TRUE);
     settings = webkit_settings_new();
     set_user_agent(settings);
+    content = webkit_user_content_manager_new();
+    lara_ask_init(session, content);
     views = g_hash_table_new_full(NULL, NULL, NULL, view_free);
     downloads = g_hash_table_new(NULL, NULL);
 }

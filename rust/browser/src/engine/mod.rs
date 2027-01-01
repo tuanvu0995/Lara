@@ -83,6 +83,8 @@ pub enum EngineEvent {
     AskFolder(u64),
     /// A page entered (true) or left full screen.
     FullScreen(u64, bool),
+    /// A report that the application reads itself (`report::ASK` and those after it): view, kind, values, text.
+    Report(u64, u32, [i32; 4], String),
 }
 
 /// A running engine.
@@ -236,7 +238,10 @@ impl Engine {
         let child = spawn::spawn(path, &theirs, ENGINE_FD, &env_entries)
             .map_err(|error| format!("cannot run {path}: {error}"))?;
         Ok(Self {
-            running: Some(Running { socket, _child: child }),
+            running: Some(Running {
+                socket,
+                _child: child,
+            }),
             views: HashMap::new(),
             last_view: 0,
             held: Vec::new(),
@@ -309,6 +314,14 @@ impl Engine {
                         painted.push(id);
                         events.push(EngineEvent::Painted(id, changed));
                     }
+                }
+                report::ASK..=report::SUGGESTIONS => {
+                    events.push(EngineEvent::Report(
+                        id,
+                        message.kind,
+                        message.value,
+                        text_of(message.text),
+                    ));
                 }
                 _ => apply(&mut self.views, id, &message, &mut events),
             }
@@ -460,12 +473,19 @@ impl Engine {
 
     /// Tells pages the look (`prefers-color-scheme`).
     pub fn answer_folder(&mut self, download: u64, allowed: bool) -> Result<(), Error> {
-        self.send(Command::Folder, 0, [download as i32, i32::from(allowed), 0, 0], "")
+        self.send(
+            Command::Folder,
+            0,
+            [download as i32, i32::from(allowed), 0, 0],
+            "",
+        )
     }
 
     /// The view's zoom in percent (100 as the page was made).
     pub fn zoom(&self, view: u64) -> u32 {
-        self.views.get(&view).map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
+        self.views
+            .get(&view)
+            .map_or(100, |view| if view.zoom == 0 { 100 } else { view.zoom })
     }
 
     /// Finds `text` in the page (`Find::Text`), moves to the next or previous match, or stops.
@@ -489,6 +509,33 @@ impl Engine {
         self.send(Command::Unfullscreen, view, [0; 4], "")
     }
 
+    /// Answers a view's question: `row` of a drop-down list, `text` for a prompt, a sign-in or a file.
+    pub fn answer(
+        &mut self,
+        view: u64,
+        request: i32,
+        accepted: bool,
+        row: i32,
+        text: &str,
+    ) -> Result<(), Error> {
+        self.send(
+            Command::Answer,
+            view,
+            [request, i32::from(accepted), row, 0],
+            text,
+        )
+    }
+
+    /// Asks for a search engine's suggestions, which come as `report::SUGGESTIONS` with this number.
+    pub fn suggest(&mut self, serial: i32, url: &str) -> Result<(), Error> {
+        self.send(Command::Suggest, 0, [serial, 0, 0, 0], url)
+    }
+
+    /// Forgets cookies, site data and caches.
+    pub fn clear_data(&mut self) -> Result<(), Error> {
+        self.send(Command::Clear, 0, [0; 4], "")
+    }
+
     pub fn set_dark(&mut self, dark: bool) -> Result<(), Error> {
         self.send(Command::Theme, 0, [i32::from(dark), 0, 0, 0], "")
     }
@@ -502,7 +549,12 @@ impl Engine {
 fn icon_of(side: i32, bytes: &[u8]) -> Option<Vec<u32>> {
     let count = wire::ICON_SIDE * wire::ICON_SIDE;
     (side as usize == wire::ICON_SIDE && bytes.len() == count * 4).then(|| {
-        bytes.as_chunks::<4>().0.iter().map(|p| u32::from_ne_bytes(*p)).collect()
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| u32::from_ne_bytes(*p))
+            .collect()
     })
 }
 

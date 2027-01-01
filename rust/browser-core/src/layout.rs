@@ -280,10 +280,32 @@ impl Layout {
         layout
     }
 
+    /// Without the toolbar, for the pages the browser shows itself: they begin where it did.
+    pub fn without_toolbar(&mut self) {
+        let top = self.toolbar.y;
+        self.page.h += self.page.y - top;
+        self.page.y = top;
+        for area in [
+            &mut self.toolbar,
+            &mut self.back,
+            &mut self.forward,
+            &mut self.reload,
+            &mut self.address,
+            &mut self.menu,
+        ] {
+            *area = Rect::default();
+        }
+    }
+
     /// A page full screen: nothing but the page.
     pub fn page_only(width: i32, height: i32) -> Self {
         Self {
-            page: Rect { x: 0, y: 0, w: width.max(0), h: height.max(0) },
+            page: Rect {
+                x: 0,
+                y: 0,
+                w: width.max(0),
+                h: height.max(0),
+            },
             ..Self::default()
         }
     }
@@ -417,9 +439,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_of_the_browser_has_no_toolbar() {
+        let mut layout = layout(1, 0, 0);
+        layout.without_toolbar();
+        assert_eq!((layout.page.y, layout.page.h), (23, 577));
+        assert_eq!(layout.hit(100, 30), Target::Page);
+        assert_eq!(layout.hit(0, 0), Target::Tab(0));
+    }
+
+    #[test]
     fn a_full_screen_page_has_the_whole_window() {
         let layout = Layout::page_only(800, 600);
-        assert_eq!(layout.page, Rect { x: 0, y: 0, w: 800, h: 600 });
+        assert_eq!(
+            layout.page,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 800,
+                h: 600
+            }
+        );
         assert_eq!(layout.hit(10, 10), Target::Page);
         assert!(layout.tabs.is_empty() && layout.toolbar == Rect::default());
     }

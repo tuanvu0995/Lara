@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 1;
+pub const PROTOCOL: i32 = 2;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -37,6 +37,12 @@ pub enum Command {
     Unfullscreen,
     Zoom,
     Find,
+    /// The answer to `report::ASK`.
+    Answer,
+    /// value[0] = serial; the text: where a search engine's suggestions are.
+    Suggest,
+    /// Forget cookies, site data and caches.
+    Clear,
 }
 
 /// Numbers of what the engine sends.
@@ -64,6 +70,16 @@ pub mod report {
     pub const FULLSCREEN: u32 = 118;
     /// value[0] = how many times the text of `Command::Find` is in the page.
     pub const FOUND: u32 = 119;
+    /// value = (`ASK_*`, request, one more, 0): a page or server asks and waits.
+    pub const ASK: u32 = 120;
+    /// The view's question is no longer asked.
+    pub const ASK_GONE: u32 = 121;
+    /// The text: the CSS name of the pointer's shape over the page.
+    pub const CURSOR: u32 = 122;
+    /// The text: the title of what is under the pointer, or none.
+    pub const TOOLTIP: u32 = 123;
+    /// value[0] = the serial of `Command::Suggest`; the text: the engine's answer.
+    pub const SUGGESTIONS: u32 = 124;
 }
 
 /// The side of a page's icon (`report::ICON`).
@@ -73,6 +89,15 @@ pub const UNDER_LINK: i32 = 1;
 pub const UNDER_PICTURE: i32 = 2;
 pub const UNDER_SELECTION: i32 = 4;
 pub const UNDER_FIELD: i32 = 8;
+
+/// The kinds of `report::ASK` (`LARA_ASK_*`).
+pub const ASK_ALERT: i32 = 0;
+pub const ASK_CONFIRM: i32 = 1;
+pub const ASK_PROMPT: i32 = 2;
+pub const ASK_LEAVE: i32 = 3;
+pub const ASK_AUTH: i32 = 4;
+pub const ASK_SELECT: i32 = 5;
+pub const ASK_FILE: i32 = 6;
 
 pub const POINTER_DOWN: i32 = 0;
 pub const POINTER_UP: i32 = 1;

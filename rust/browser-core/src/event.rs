@@ -79,6 +79,8 @@ pub enum Event {
     Theme {
         dark: bool,
     },
+    /// The system's file chooser closed (`Window::take_file`).
+    FilePicked,
     /// Another app handed a link over (`Window::take_link`).
     Link,
     /// An item of the top bar's menus was chosen: its number among the item lines given to `set_menus`.

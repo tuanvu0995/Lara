@@ -538,6 +538,15 @@ impl Window for X11Window {
         self.size
     }
 
+    fn utc_offset(&mut self, utc: u64) -> i64 {
+        let time = utc as _;
+        // SAFETY: A zeroed `tm` is a valid place for the answer.
+        let mut local: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: Both point to values that live through the call.
+        let done = unsafe { libc::localtime_r(&time, &mut local) };
+        if done.is_null() { 0 } else { local.tm_gmtoff as i64 }
+    }
+
     fn fd(&self) -> i32 {
         // SAFETY: A live display.
         unsafe { XConnectionNumber(self.display) }
