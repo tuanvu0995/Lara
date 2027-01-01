@@ -1,4 +1,5 @@
-//! The two pictures the design has and the system's icons do not: a star and a magnifying glass, 10x10.
+//! The pictures the design has and the system's icons do not: a star, a magnifying glass, a shield and the
+//! menu button's three dots.
 
 use browser_core::layout::Rect;
 
@@ -30,6 +31,32 @@ pub const SEARCH: [&str; SIDE] = [
     "      ##  ",
     "       ## ",
     "        ##",
+];
+
+pub const SHIELD: [&str; SIDE] = [
+    "    ##    ",
+    "  ##  ##  ",
+    "##      ##",
+    "#        #",
+    "#        #",
+    "##      ##",
+    " #      # ",
+    " ##    ## ",
+    "  ##  ##  ",
+    "    ##    ",
+];
+
+pub const DOTS: [&str; SIDE] = [
+    "    ##    ",
+    "    ##    ",
+    "          ",
+    "          ",
+    "    ##    ",
+    "    ##    ",
+    "          ",
+    "          ",
+    "    ##    ",
+    "    ##    ",
 ];
 
 /// The glyph centred in `area`.

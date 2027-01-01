@@ -351,7 +351,7 @@ impl<W: Window> App<W> {
                 let field = self.layout.address;
                 ((field.x + field.w - width).max(0), field.y + field.h + 4)
             }
-            Purpose::Page { kind, .. } if *kind != wire::ASK_AUTH => ((window_w - width) / 2, page.y - 1),
+            Purpose::Page { kind, .. } if *kind != wire::ASK_AUTH => ((window_w - width) / 2, page.y - 2),
             _ => ((window_w - width) / 2, page.y + 16),
         };
         let mut names = form.names.clone();
@@ -364,6 +364,12 @@ impl<W: Window> App<W> {
             rows: &names,
             row_step: if bookmark { 28 } else { 24 },
             field_x: if bookmark { 73 } else { 93 },
+            pad: if bookmark { ask::BOOKMARK_PAD } else { ask::PAD },
+            first_row: if bookmark {
+                ask::BOOKMARK_FIRST_ROW
+            } else {
+                ask::FIRST_ROW
+            },
             buttons: &form.buttons,
         };
         Sheet::new(x.max(0), y, &shape, gfx::advance(SMALL))

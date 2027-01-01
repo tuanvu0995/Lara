@@ -7,7 +7,10 @@ use crate::layout::Rect;
 /// The width of a question's box and of the bookmark's.
 pub const WIDTH: i32 = 280;
 pub const BOOKMARK_WIDTH: i32 = 300;
-const PAD: i32 = 12;
+pub const PAD: i32 = 12;
+pub const BOOKMARK_PAD: i32 = 9;
+pub const FIRST_ROW: i32 = 22;
+pub const BOOKMARK_FIRST_ROW: i32 = 27;
 const MARGIN: i32 = 9;
 /// The centre of the title, from the box's top.
 const TITLE_Y: i32 = 18;
@@ -39,6 +42,10 @@ pub struct Shape<'a> {
     pub row_step: i32,
     /// Where the fields of named rows begin, from the box's left.
     pub field_x: i32,
+    /// The space left of the title and the names of rows.
+    pub pad: i32,
+    /// From the title's centre to the first row's, in a box without text.
+    pub first_row: i32,
     pub buttons: &'a [&'a str],
 }
 
@@ -47,9 +54,9 @@ impl Sheet {
     pub fn new(x: i32, y: i32, shape: &Shape<'_>, advance: i32) -> Self {
         let width = shape.width;
         let row = |centre: i32, h: i32| Rect {
-            x: x + PAD,
+            x: x + shape.pad,
             y: y + centre - h / 2,
-            w: width - 2 * PAD,
+            w: width - 2 * shape.pad,
             h,
         };
         let mut last = TITLE_Y;
@@ -63,7 +70,7 @@ impl Sheet {
         }
         for (index, name) in shape.rows.iter().enumerate() {
             last += match (index, last == TITLE_Y) {
-                (0, true) => 22,
+                (0, true) => shape.first_row,
                 (0, false) => 24,
                 _ => shape.row_step,
             };
@@ -84,7 +91,7 @@ impl Sheet {
             });
         }
         let top = last + if shape.rows.is_empty() { 19 } else { 20 };
-        let mut right = x + width - PAD;
+        let mut right = x + width - shape.pad;
         let mut buttons: Vec<Rect> = shape
             .buttons
             .iter()
@@ -205,8 +212,11 @@ impl Choices {
 pub const LIST_MIN_W: i32 = 200;
 pub const LIST_ROW_H: i32 = 22;
 const LIST_PAD: i32 = 4;
+/// How much of its field's top (or bottom) stays seen above (under) the list, which covers the rest.
+const LIST_OVERLAP: i32 = 4;
 
-/// An open drop-down list: under its field, or above it where that has more room.
+/// An open drop-down list: over its field, going down from just under the field's top edge, or up where that
+/// has more room.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DropList {
     pub choices: Choices,
@@ -232,17 +242,15 @@ impl DropList {
             .max(LIST_MIN_W)
             .min(page.w);
         let x = (page.x + field.x).clamp(page.x, (page.x + page.w - w).max(page.x));
-        let below = (page.h - (field.y + field.h)).max(0);
-        let above = field.y.clamp(0, page.h);
+        let top = field.y + LIST_OVERLAP.min(field.h);
+        let bottom = field.y + field.h - LIST_OVERLAP.min(field.h);
+        let below = (page.h - top).max(0);
+        let above = bottom.clamp(0, page.h);
         let down = below >= above || below >= choices.rows.len() as i32 * LIST_ROW_H + 2 * LIST_PAD + 2;
         let room = if down { below } else { above };
         let seen = (((room - 2 * LIST_PAD - 2) / LIST_ROW_H).max(1) as usize).min(choices.rows.len().max(1));
         let h = seen as i32 * LIST_ROW_H + 2 * LIST_PAD + 2;
-        let y = if down {
-            page.y + field.y + field.h
-        } else {
-            page.y + field.y - h
-        };
+        let y = if down { page.y + top } else { page.y + bottom - h };
         let y = y.clamp(page.y, (page.y + page.h - h).max(page.y));
         let chosen = choices
             .rows
@@ -323,6 +331,8 @@ mod tests {
             rows: &[],
             row_step: 24,
             field_x: 93,
+            pad: PAD,
+            first_row: FIRST_ROW,
             buttons: &["Cancel", "OK"],
         };
         let sheet = Sheet::new(96, 52, &shape, 7);
@@ -344,6 +354,25 @@ mod tests {
             (30, 54, 113)
         );
         assert_eq!((sign_in.fields[0].x, sign_in.fields[0].w), (93, 178));
+        let shape = Shape {
+            width: BOOKMARK_WIDTH,
+            lines: 0,
+            rows: &["Name", "Folder"],
+            row_step: 28,
+            field_x: 73,
+            pad: BOOKMARK_PAD,
+            first_row: BOOKMARK_FIRST_ROW,
+            buttons: &["Remove", "Done"],
+        };
+        let bubble = Sheet::new(0, 0, &shape, 7);
+        assert_eq!(
+            (bubble.fields[0].y, bubble.fields[1].y, bubble.area.h),
+            (35, 63, 122)
+        );
+        assert_eq!(
+            (bubble.fields[0].w, bubble.buttons[1].x + bubble.buttons[1].w),
+            (218, 291)
+        );
     }
 
     #[test]
@@ -364,7 +393,7 @@ mod tests {
             h: 381,
         };
         let mut list = DropList::new(choices.clone(), page, 7);
-        assert_eq!((list.area.x, list.area.y, list.area.w), (10, 116, 200));
+        assert_eq!((list.area.x, list.area.y, list.area.w), (10, 96, 200));
         assert_eq!(list.highlight, Some(2));
         list.step(true);
         assert_eq!(list.highlight, Some(4));

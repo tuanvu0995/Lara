@@ -140,8 +140,17 @@ impl<W: Window> App<W> {
         match self.more.suggest.items.get(index).cloned() {
             Some(Suggestion::Tab { view, .. }) => {
                 self.leave_address()?;
+                // A new tab that was only typed in has done its work.
+                let unused = self
+                    .tabs
+                    .active()
+                    .filter(|tab| !tab.used && tab.page.is_none())
+                    .map(|tab| tab.view);
                 if let Some(index) = self.tab_index(view) {
                     self.select(|tabs| tabs.activate(index))?;
+                }
+                if let Some(index) = unused.and_then(|view| self.tab_index(view)) {
+                    self.close_tab(index)?;
                 }
                 Ok(())
             }

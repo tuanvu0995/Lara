@@ -5,6 +5,7 @@ use browser_core::menu::{self, Command, Menu, Row};
 
 use super::clipboard::Edit;
 use super::{App, Error, Own, Tab};
+use crate::chrome::PageCover;
 use crate::engine::Clicked;
 use crate::platform::Window;
 
@@ -15,6 +16,16 @@ impl<W: Window> App<W> {
         }
         let (width, height) = self.window.size();
         self.menu = Some(Menu::at(rows, x, y, width, height));
+        self.dirty = true;
+    }
+
+    /// A right-click menu, as wide as the design draws them.
+    fn open_context_menu(&mut self, rows: Vec<Row>, x: i32, y: i32) {
+        if rows.is_empty() {
+            return;
+        }
+        let (width, height) = self.window.size();
+        self.menu = Some(Menu::sized(rows, x, y, menu::MAIN_WIDTH, width, height));
         self.dirty = true;
     }
 
@@ -30,12 +41,15 @@ impl<W: Window> App<W> {
         let right = button.x + button.w;
         let (width, height) = self.window.size();
         let (x, y) = (right - menu::MAIN_WIDTH, button.y + button.h + 1);
-        self.menu = Some(Menu::sized(menu::main(), x, y, menu::MAIN_WIDTH, width, height));
+        let rows = menu::main(self.page_zoom());
+        self.menu = Some(Menu::sized(rows, x, y, menu::MAIN_WIDTH, width, height));
         self.dirty = true;
     }
 
     pub(super) fn main_menu_open(&self) -> bool {
-        self.menu.as_ref().is_some_and(|menu| menu.rows == menu::main())
+        self.menu
+            .as_ref()
+            .is_some_and(|menu| menu.rows.iter().any(|row| matches!(row, Row::Zoom(_))))
     }
 
     /// The menu of what was clicked in a page, which the engine has found out.
@@ -54,7 +68,7 @@ impl<W: Window> App<W> {
             _ => menu::page(can_go_back, can_go_forward),
         };
         let (x, y) = self.pointer;
-        self.open_menu(rows, x, y);
+        self.open_context_menu(rows, x, y);
     }
 
     pub(super) fn address_menu(&mut self, x: i32, y: i32) -> Result<(), Error> {
@@ -62,7 +76,7 @@ impl<W: Window> App<W> {
             self.edit_address()?;
         }
         let selected = self.editing.as_ref().is_some_and(|line| line.all_selected());
-        self.open_menu(menu::address_field(selected), x, y);
+        self.open_context_menu(menu::address_field(selected), x, y);
         Ok(())
     }
 
@@ -70,7 +84,7 @@ impl<W: Window> App<W> {
         let Some(view) = self.tabs.iter().nth(index).map(|tab| tab.view) else {
             return;
         };
-        self.open_menu(menu::tab(view, self.tabs.len() > 1), x, y);
+        self.open_context_menu(menu::tab(view, self.tabs.len() > 1), x, y);
     }
 
     /// A press while a menu is open: on a row it chooses, anywhere else it only closes the menu.
@@ -78,6 +92,9 @@ impl<W: Window> App<W> {
         let Some(menu) = &self.menu else {
             return Ok(());
         };
+        if let Some(step) = menu.zoom_at(x, y).filter(|_| button == Button::Left) {
+            return self.zoom_from_menu(step);
+        }
         if menu.area.contains(x, y) {
             let command = menu.row_at(x, y).and_then(|row| menu.command(row));
             if let Some(command) = command.filter(|_| button != Button::Middle) {
@@ -87,6 +104,26 @@ impl<W: Window> App<W> {
             return Ok(());
         }
         self.close_popups();
+        Ok(())
+    }
+
+    /// The front page's size, for the menu's zoom row.
+    fn page_zoom(&self) -> u32 {
+        self.view().map_or(100, |view| self.engine.zoom(view))
+    }
+
+    fn zoom_from_menu(&mut self, step: i32) -> Result<(), Error> {
+        if self.cover() == PageCover::None {
+            self.zoom(step)?;
+        }
+        let now = self.page_zoom();
+        let rows = self.menu.iter_mut().flat_map(|menu| menu.rows.iter_mut());
+        for row in rows {
+            if let Row::Zoom(percent) = row {
+                *percent = now;
+            }
+        }
+        self.dirty = true;
         Ok(())
     }
 

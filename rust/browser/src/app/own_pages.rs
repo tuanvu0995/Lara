@@ -190,20 +190,20 @@ impl<W: Window> App<W> {
         match self.own() {
             Some(Own::Settings) => {
                 let sections = Section::all(HAS_GPU);
-                library::sidebar(self.layout.page, sections.len())
+                library::sidebar(self.layout.page, library::SETTINGS_SIDEBAR_W, sections.len())
                     .into_iter()
                     .zip(sections)
                     .map(|(area, &section)| {
                         let icon = match section {
                             Section::General => "gear",
-                            Section::Privacy => "lock",
+                            Section::Privacy => "shield",
                             Section::Performance => "chart",
                         };
                         (area, section.name(), Some(icon), section == self.more.own.section)
                     })
                     .collect()
             }
-            Some(page) => library::sidebar(self.layout.page, 2)
+            Some(page) => library::sidebar(self.layout.page, library::SIDEBAR_W, 2)
                 .into_iter()
                 .zip([Own::History, Own::Bookmarks])
                 .map(|(area, own)| (area, own.title(), own.icon(), own == page))
@@ -214,7 +214,8 @@ impl<W: Window> App<W> {
 
     fn panels(&self) -> Vec<Panel> {
         let button = "Clear...".len() as i32 * gfx::advance(SMALL) + 2 * theme::BUTTON_PAD;
-        settings::panels(library::content(self.layout.page), self.more.own.section, button)
+        let area = library::content(self.layout.page, library::SETTINGS_SIDEBAR_W);
+        settings::panels(area, self.more.own.section, button)
     }
 
     pub(super) fn own_field_at(&self, x: i32, y: i32) -> bool {
@@ -486,16 +487,14 @@ impl<W: Window> App<W> {
         };
         let (t, area) = (self.theme, self.layout.page);
         painter.fill(area, t.bg);
+        let sidebar = match page {
+            Own::Settings => library::SETTINGS_SIDEBAR_W,
+            _ => library::SIDEBAR_W,
+        };
+        painter.fill(Rect { w: sidebar, ..area }, t.surface);
         painter.fill(
             Rect {
-                w: library::SIDEBAR_W,
-                ..area
-            },
-            t.surface,
-        );
-        painter.fill(
-            Rect {
-                x: area.x + library::SIDEBAR_W - 1,
+                x: area.x + sidebar - 1,
                 w: 1,
                 ..area
             },
@@ -515,7 +514,9 @@ impl<W: Window> App<W> {
                 ..row
             };
             match icon {
-                Some(icon) => painter.icon(icon, mark, color),
+                // The system's pictures in their 12 px forms, as drawn.
+                Some("shield") => glyphs::draw(painter, &glyphs::SHIELD, mark, color),
+                Some(icon) => painter.icon_at(12, icon, mark.x, mark.y + (mark.h - 12) / 2, color),
                 None => glyphs::draw(painter, &glyphs::STAR, mark, color),
             }
             painter.text(BODY, mark.x + mark.w + theme::SP4, row.y, row.h, name, color);
@@ -560,7 +561,7 @@ impl<W: Window> App<W> {
             let hover = row.contains(x, y) && !self.box_open();
             match &entries[line.index] {
                 Entry::Heading(name) => {
-                    painter.text(BODY, row.x + theme::SP4, row.y, row.h, name, t.dim);
+                    painter.text(SMALL, row.x + theme::SP4, row.y, row.h, name, t.dim);
                     continue;
                 }
                 _ if hover => painter.fill(row, t.hover),

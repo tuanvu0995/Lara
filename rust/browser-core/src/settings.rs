@@ -224,9 +224,9 @@ mod tests {
     #[test]
     fn panels_of_the_design() {
         let area = Rect {
-            x: 130,
+            x: 146,
             y: 23,
-            w: 336,
+            w: 320,
             h: 415,
         };
         let general = panels(area, Section::General, 66);
@@ -235,7 +235,10 @@ mod tests {
             (32, 41, 67)
         );
         assert_eq!(general[1].legend.y, 117);
-        assert_eq!(general[0].rows[0].at_end.x + 168, 449);
+        assert_eq!(
+            (general[0].frame.x, general[0].rows[0].at_end.x + 168),
+            (154, 449)
+        );
         assert_eq!(general[1].rows[0].control, Control::OnStart);
         assert_eq!(panels(area, Section::Privacy, 66)[0].rows[0].at_end.w, 66);
         assert_eq!(Section::all(false).len(), 2);

@@ -6,7 +6,7 @@ use crate::layout::Rect;
 use crate::search::Engine;
 
 pub const WIDTH: i32 = 184;
-/// The menu of the toolbar's button, as the design draws it.
+/// The menu of the toolbar's button and the right-click menus, as the design draws them.
 pub const MAIN_WIDTH: i32 = 264;
 pub const ROW_H: i32 = 22;
 /// The space above the first row and under the last one, inside the border.
@@ -15,6 +15,23 @@ const PAD_Y: i32 = 4;
 const SEPARATOR_GAP: i32 = 4;
 const SEPARATOR_H: i32 = 2 * SEPARATOR_GAP + 1;
 const BORDER: i32 = 1;
+const ZOOM_H: i32 = 24;
+const ZOOM_BUTTON_W: i32 = 22;
+const ZOOM_BUTTON_H: i32 = 20;
+/// The room for "100%" between the two buttons.
+const ZOOM_TEXT_W: i32 = 48;
+
+/// The buttons of a zoom row: smaller, then bigger. The percentage stands between them.
+pub fn zoom_buttons(row: Rect) -> [Rect; 2] {
+    let button = |x| Rect {
+        x,
+        y: row.y + (row.h - ZOOM_BUTTON_H) / 2,
+        w: ZOOM_BUTTON_W,
+        h: ZOOM_BUTTON_H,
+    };
+    let bigger = row.x + row.w - 8 - ZOOM_BUTTON_W;
+    [button(bigger - ZOOM_TEXT_W - ZOOM_BUTTON_W), button(bigger)]
+}
 
 /// What a row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +68,8 @@ pub enum Command {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// The page's size in percent, with buttons that change it and keep the menu open.
+    Zoom(u32),
     /// A row whose label the user gave.
     Named(String, Command),
     Item {
@@ -124,13 +143,15 @@ pub fn picture(url: &str) -> Vec<Row> {
 }
 
 /// The menu of the toolbar's button.
-pub fn main() -> Vec<Row> {
+pub fn main(zoom: u32) -> Vec<Row> {
     vec![
         item("New tab", "Ctrl+T", Command::NewTab),
         Row::Separator,
         item("History", "Ctrl+H", Command::History),
         item("Bookmarks", "Ctrl+Shift+O", Command::Bookmarks),
         item("Downloads", "Ctrl+J", Command::Downloads),
+        Row::Separator,
+        Row::Zoom(zoom),
         Row::Separator,
         item("Find in page", "Ctrl+F", Command::Find),
         Row::Separator,
@@ -224,6 +245,7 @@ pub struct Menu {
 fn row_height(row: &Row) -> i32 {
     match row {
         Row::Item { .. } | Row::Named(..) => ROW_H,
+        Row::Zoom(_) => ZOOM_H,
         Row::Separator => SEPARATOR_H,
     }
 }
@@ -265,6 +287,7 @@ impl Menu {
         self.rows.iter().map(move |row| {
             let (top, h) = match row {
                 Row::Item { .. } | Row::Named(..) => (y, ROW_H),
+                Row::Zoom(_) => (y, ZOOM_H),
                 Row::Separator => (y + SEPARATOR_GAP, 1),
             };
             y += row_height(row);
@@ -283,6 +306,15 @@ impl Menu {
             self.rows.get(index),
             Some(Row::Item { enabled: true, .. } | Row::Named(..))
         )
+    }
+
+    /// The zoom button at a point: -1 smaller, 1 bigger.
+    pub fn zoom_at(&self, x: i32, y: i32) -> Option<i32> {
+        let (area, _) = self.row_areas().find(|(_, row)| matches!(row, Row::Zoom(_)))?;
+        let at = zoom_buttons(area)
+            .iter()
+            .position(|button| button.contains(x, y))?;
+        Some([-1, 1][at])
     }
 
     /// The row at a point that can be chosen.
@@ -331,7 +363,7 @@ mod tests {
         rows.iter()
             .filter_map(|row| match row {
                 Row::Item { label, .. } => Some(*label),
-                Row::Named(..) | Row::Separator => None,
+                Row::Named(..) | Row::Zoom(_) | Row::Separator => None,
             })
             .collect()
     }
@@ -344,6 +376,20 @@ mod tests {
         );
         assert_eq!(labels(&link("javascript:alert(1)")), ["Copy link"]);
         assert!(picture("blob:x").is_empty());
+    }
+
+    #[test]
+    fn the_zoom_row_has_two_buttons_and_is_no_row_to_choose() {
+        let menu = Menu::sized(super::main(100), 0, 0, super::MAIN_WIDTH, 700, 500);
+        let (area, _) = menu
+            .row_areas()
+            .find(|(_, row)| matches!(row, Row::Zoom(_)))
+            .unwrap();
+        let [smaller, bigger] = super::zoom_buttons(area);
+        assert_eq!(menu.zoom_at(smaller.x + 1, smaller.y + 1), Some(-1));
+        assert_eq!(menu.zoom_at(bigger.x + 1, bigger.y + 1), Some(1));
+        assert_eq!(menu.zoom_at(area.x + 4, area.y + 4), None);
+        assert_eq!(menu.row_at(area.x + 4, area.y + 4), None);
     }
 
     #[test]

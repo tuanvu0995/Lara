@@ -4,6 +4,7 @@
 use crate::layout::Rect;
 
 pub const SIDEBAR_W: i32 = 130;
+pub const SETTINGS_SIDEBAR_W: i32 = 146;
 const SIDE_TOP: i32 = 5;
 pub const ROW_H: i32 = 24;
 const INSET: i32 = 8;
@@ -15,29 +16,29 @@ const FIRST_HEADING_H: i32 = 20;
 const BUTTON_PAD: i32 = 12;
 
 /// The rows of the sidebar.
-pub fn sidebar(page: Rect, count: usize) -> Vec<Rect> {
+pub fn sidebar(page: Rect, width: i32, count: usize) -> Vec<Rect> {
     (0..count as i32)
         .map(|index| Rect {
             x: page.x,
             y: page.y + SIDE_TOP + index * ROW_H,
-            w: SIDEBAR_W - 1,
+            w: width - 1,
             h: ROW_H,
         })
         .collect()
 }
 
 /// The part of the page beside the sidebar.
-pub fn content(page: Rect) -> Rect {
+pub fn content(page: Rect, sidebar: i32) -> Rect {
     Rect {
-        x: page.x + SIDEBAR_W,
-        w: (page.w - SIDEBAR_W).max(0),
+        x: page.x + sidebar,
+        w: (page.w - sidebar).max(0),
         ..page
     }
 }
 
 /// The search field and the buttons at its right, which take the width their names need.
 pub fn head(page: Rect, buttons: &[&str], advance: i32) -> (Rect, Vec<Rect>) {
-    let area = content(page);
+    let area = content(page, SIDEBAR_W);
     let mut right = area.x + area.w - INSET;
     let mut placed: Vec<Rect> = buttons
         .iter()
@@ -76,7 +77,7 @@ pub struct Line {
 /// The lines that are seen when the list is scrolled by `scroll` pixels. `headings` says for each line
 /// whether it is a heading.
 pub fn lines(page: Rect, headings: &[bool], scroll: i32) -> Vec<Line> {
-    let area = content(page);
+    let area = content(page, SIDEBAR_W);
     let bottom = page.y + page.h;
     let mut y = page.y + LIST_TOP - scroll;
     let mut seen = Vec::new();

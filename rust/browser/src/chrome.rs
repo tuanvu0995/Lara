@@ -258,10 +258,16 @@ impl Chrome<'_> {
         let (t, area) = (self.theme, self.layout.menu);
         if self.menu_open {
             painter.boxed(area, theme::RADIUS, theme::PINK, theme::PINK);
-            painter.icon("quick", area, t.on_accent);
+            glyphs::draw(painter, &glyphs::DOTS, area, t.on_accent);
             return;
         }
-        self.button(painter, area, "quick", Target::Menu, true);
+        let fill = if self.hover == Target::Menu {
+            t.hover
+        } else {
+            t.surface
+        };
+        painter.boxed(area, theme::RADIUS, fill, t.line);
+        glyphs::draw(painter, &glyphs::DOTS, area, t.text);
         if let Some(percent) = self.downloading {
             let track = Rect {
                 x: area.x + 3,
@@ -361,8 +367,8 @@ impl Chrome<'_> {
                         painter.icon("lock", mark, t.dim);
                         x += mark.w + theme::SP3;
                     }
-                    Security::Plain => x += not_secure(painter, field, x, t.text_yellow),
-                    Security::BadCertificate => x += not_secure(painter, field, x, t.text_red),
+                    Security::Plain => x += not_secure(painter, field, x, "info", t.dim),
+                    Security::BadCertificate => x += not_secure(painter, field, x, "warn", t.text_red),
                     Security::None => {}
                 }
                 x += painter.text(SMALL, x, field.y, field.h, shown.host, t.text);
@@ -470,10 +476,10 @@ pub fn address_text_area(field: Rect) -> Rect {
     }
 }
 
-/// The warning mark of a connection that is not secure. Returns the width it takes, gap included.
-fn not_secure(painter: &mut Painter<'_>, field: Rect, x: i32, color: u32) -> i32 {
+/// The mark of a connection that is not secure. Returns the width it takes, gap included.
+fn not_secure(painter: &mut Painter<'_>, field: Rect, x: i32, icon: &str, color: u32) -> i32 {
     let mark = Rect { x, w: 10, ..field };
-    painter.icon("warn", mark, color);
+    painter.icon(icon, mark, color);
     let text_x = mark.x + mark.w + theme::SP2;
     text_x - x + painter.text(SMALL, text_x, field.y, field.h, "Not secure", color) + theme::SP3
 }

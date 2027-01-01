@@ -48,7 +48,7 @@ pub fn pages(
     if words.is_empty() {
         return Vec::new();
     }
-    // (score, kind, visits) ranks; an address is listed once, as the best kind it is.
+    // (kind, score, visits) ranks: open tabs, then bookmarks, then history; an address is listed once.
     let mut found: Vec<((u32, u32, u32), &str, Suggestion)> = Vec::new();
     for (view, title, url) in tabs {
         let s = score(&words, title, url);
@@ -58,7 +58,7 @@ pub fn pages(
                 title: title.clone(),
                 url: url.clone(),
             };
-            found.push(((s, 3, 0), url, tab));
+            found.push(((3, s, 0), url, tab));
         }
     }
     let visits = |url: &str| history.newest().find(|v| v.url == url).map_or(0, |v| v.count);
@@ -70,7 +70,7 @@ pub fn pages(
                 url: mark.url.clone(),
                 starred: true,
             };
-            found.push(((s, 2, visits(&mark.url)), &mark.url, page));
+            found.push(((2, s, visits(&mark.url)), &mark.url, page));
         }
     }
     for visit in history.newest() {
@@ -81,10 +81,10 @@ pub fn pages(
                 url: visit.url.clone(),
                 starred: false,
             };
-            found.push(((s, 1, visit.count), &visit.url, page));
+            found.push(((1, s, visit.count), &visit.url, page));
         }
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|(rank, ..)| std::cmp::Reverse(*rank));
     found
         .into_iter()
         .take(PAGES_MAX)
@@ -214,10 +214,10 @@ mod tests {
         )];
         let found = pages("HERB", &tabs, &marks, &history);
         assert!(
-            matches!(found[0], Suggestion::Page { starred: true, .. }),
-            "begins with it: {found:?}"
+            matches!(found[0], Suggestion::Tab { view: 7, .. }),
+            "an open tab first: {found:?}"
         );
-        assert!(matches!(found[1], Suggestion::Tab { view: 7, .. }));
+        assert!(matches!(found[1], Suggestion::Page { starred: true, .. }));
         assert!(matches!(found[2], Suggestion::Page { starred: false, .. }));
         assert!(pages("  ", &tabs, &marks, &history).is_empty());
         let all = list("herb", found, true, &["herb".into(), "herb garden".into()]);

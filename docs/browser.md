@@ -482,7 +482,7 @@ sequenceDiagram
 | alert, confirm, prompt | the page's host, the message, `OK` (and `Cancel`; prompt has a field) | OK / refused |
 | leave the page (`beforeunload`) | "Leave this page?", `Stay` / `Leave` | Leave / Stay |
 | server's password (HTTP authentication) | "Sign in to host", name and password; kept by WebKit for the session only, never written | Sign in / Cancel |
-| `<select>` | the list under the field (above it when there is more room), 200 px or wider | chooses / closes |
+| `<select>` | the list over the field, going down from just under its top edge (up where there is more room), 200 px or wider | chooses / closes |
 | `<input type=file>` | the system's file chooser (`file_pick`, MeoOS include/filepick.h) | |
 
 **File upload.** The system gives an app a descriptor of the chosen file, never its path, and WebKit wants paths.
@@ -500,8 +500,8 @@ On X11 there is no chooser and the field is refused.
   its name and folder (`Remove`, `Done`). Folders do not nest, at most 12; an empty one can be removed. Kept in
   `bookmarks`. A link's menu has "Bookmark link". The bookmarks bar and import are a later phase.
 - **Site pictures** for these lists are kept by host in `icons` (at most 300 hosts).
-- **Suggestions** while an address is typed: up to 3 of the other tabs (with "Switch to tab"), bookmarks and
-  visited pages that hold all the words, then the typed search, then, only when Settings > Search suggestions is on
+- **Suggestions** while an address is typed: up to 3 pages that hold all the words, in this order: the other tabs (with "Switch to tab", which also closes the untouched new tab typed in), bookmarks, then
+  visited pages, then the typed search, then, only when Settings > Search suggestions is on
   (off at first), up to 2 of the engine's own. Only a text that would be searched for is sent: never an address, a
   path or `user:password@host`. Arrows choose, Escape closes the list, Enter without a chosen row does what it did before.
 - **Clear data** (History, Settings > Privacy): history and site pictures by `lara`; cookies, site data and caches by
@@ -535,7 +535,7 @@ what is under the pointer. It does not look inside closed shadow roots.
   drags the window. In full screen there is no bar and no tabs. Where the system has no such bar (X11, older
   MeoOS) the strip above stays.
 - **Toolbar**: back, forward, reload (stop while loading), the address with the star, and the menu button (New tab,
-  History, Bookmarks, Downloads, Find in page, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
+  History, Bookmarks, Downloads, Zoom with its two buttons, Find in page, Settings). While a download runs and nothing of the button is open, a 2 px line on it shows how far the
   downloads are together.
 - **Top bar menus** (`app/top_menus.rs`, `win_set_menus`): File (New tab, Open address, Downloads, Settings, Close
   tab), Edit (Cut, Copy, Paste, Select all, Find) and View (Reload, Back, Forward, Zoom in, Zoom out, Actual size). Back and Forward are dimmed when there
@@ -545,7 +545,7 @@ what is under the pointer. It does not look inside closed shadow roots.
   page, or the system (Leader, focus loss) ends it; lara-web reports `FULLSCREEN`, lara answers `UNFULLSCREEN` when
   the system ended it first.
 - **Address**: the host in text color, the path dim, `http(s)://` hidden. A lock for `https`, "Not secure" for
-  `http` and for a refused certificate. One click selects the whole address.
+  `http` (an information mark, in grey) and for a refused certificate (a warning mark, in red). One click selects the whole address.
 - **Address or search** (`browser_core::search`, in this order):
   1. a text that begins with `?` is searched for, without the `?`;
   2. an address is opened: one with `http://`, `https://`, `file://`, `about:` or `data:`; `localhost` or an
@@ -627,7 +627,7 @@ per line), `history`, `bookmarks`, `icons` and, while reopening is on, `tabs` (o
 off deletes `tabs`. Cookies and site data are the engine's, kept by `lara-web`. A MeoOS settings screen that sets the search engine would write the `search`
 line.
 
-**Right-click menus** (184 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
+**Right-click menus** (264 px, rows 22 px, the design's menu colours; arrows, Enter and Escape work, and a
 press outside only closes). A row is there only when what it does works.
 
 | On | Rows |

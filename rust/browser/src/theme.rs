@@ -10,8 +10,9 @@ use browser_core::menu;
 
 pub use tokens::{
     DS_BTN_PAD as BUTTON_PAD, DS_CARET_W as CARET_W, DS_CTRL_H as CONTROL_H, DS_FOCUS_RING as FOCUS_RING,
-    DS_PINK as PINK, DS_RADIUS as RADIUS, DS_SP2 as SP2, DS_SP3 as SP3, DS_SP4 as SP4,
-    DS_MENU_PAD_Y as MENU_PAD_Y, DS_MENU_ROW_H as MENU_ROW_H, DS_STATUS_H as STATUS_H, DS_TAB_MARK as TAB_MARK, DS_TEAL as TEAL,
+    DS_MENU_PAD_Y as MENU_PAD_Y, DS_MENU_ROW_H as MENU_ROW_H, DS_PINK as PINK, DS_RADIUS as RADIUS,
+    DS_SP2 as SP2, DS_SP3 as SP3, DS_SP4 as SP4, DS_STATUS_H as STATUS_H, DS_TAB_MARK as TAB_MARK,
+    DS_TEAL as TEAL,
 };
 
 // browser_core lays out the menus with sizes of its own, so that it needs no theme.
@@ -57,7 +58,6 @@ pub struct Theme {
     pub hover: u32,
     pub on_accent: u32,
     pub text_pink: u32,
-    pub text_yellow: u32,
     pub text_red: u32,
     pub text_teal: u32,
     pub button_disabled: u32,
@@ -83,7 +83,6 @@ pub const DARK: Theme = theme!(
     hover = DS_DARK_HOVER,
     on_accent = DS_DARK_ON_ACCENT,
     text_pink = DS_DARK_TEXT_PINK,
-    text_yellow = DS_DARK_TEXT_YELLOW,
     text_red = DS_DARK_TEXT_RED,
     text_teal = DS_DARK_TEXT_TEAL,
     button_disabled = DS_DARK_BUTTON_DISABLED,
@@ -103,7 +102,6 @@ pub const LIGHT: Theme = theme!(
     hover = DS_LIGHT_HOVER,
     on_accent = DS_LIGHT_ON_ACCENT,
     text_pink = DS_LIGHT_TEXT_PINK,
-    text_yellow = DS_LIGHT_TEXT_YELLOW,
     text_red = DS_LIGHT_TEXT_RED,
     text_teal = DS_LIGHT_TEXT_TEAL,
     button_disabled = DS_LIGHT_BUTTON_DISABLED,
