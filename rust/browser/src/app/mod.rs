@@ -662,7 +662,8 @@ impl<W: Window> App<W> {
                     }
                 }
                 Target::Tab(_) | Target::CloseTab(_) | Target::NewTab => {
-                    self.select(|tabs| tabs.cycle((dx + dy) as isize))?;
+                    // One tab an event, however many steps it holds.
+                    self.select(|tabs| tabs.cycle((dx + dy).signum() as isize))?;
                 }
                 _ => {}
             },

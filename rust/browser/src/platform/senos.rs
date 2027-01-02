@@ -404,7 +404,9 @@ impl SenosWindow {
                 x: self.pointer.0,
                 y: self.pointer.1,
                 dx: 0,
-                dy: -y.signum(),
+                // Every step counts: one event holds several with a higher scroll speed, or when it was not
+                // read at once.
+                dy: y.saturating_neg(),
                 pixels: raw.x.saturating_neg(),
                 modifiers,
             },
