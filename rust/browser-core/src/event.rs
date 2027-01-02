@@ -66,6 +66,9 @@ pub enum Event {
         y: i32,
         dx: i32,
         dy: i32,
+        /// A trackpad's travel in pixels, positive down; 0 for a wheel. With it, `dy` is 0 until the travel
+        /// adds up to a notch.
+        pixels: i32,
         modifiers: Modifiers,
     },
     Key {

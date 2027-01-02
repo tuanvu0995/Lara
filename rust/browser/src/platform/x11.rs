@@ -331,6 +331,7 @@ impl X11Window {
                                 y,
                                 dx,
                                 dy,
+                                pixels: 0,
                                 modifiers,
                             });
                         }

@@ -398,12 +398,14 @@ impl SenosWindow {
                 modifiers,
                 time_ms: self.start.elapsed().as_millis() as u64,
             },
-            // Lines, positive up.
+            // `y` is wheel steps, positive up. A trackpad puts its travel in logical pixels, positive up, into
+            // the event's `x`, and counts a step only once in 72 of them; a wheel leaves `x` at 0.
             EV_SCROLL => Event::Wheel {
                 x: self.pointer.0,
                 y: self.pointer.1,
                 dx: 0,
                 dy: -y.signum(),
+                pixels: raw.x.saturating_neg(),
                 modifiers,
             },
             EV_CLOSE => Event::Close,
