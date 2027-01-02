@@ -438,6 +438,18 @@ static void deliver(WPEView *view, WPEEvent *event)
     wpe_event_unref(event);
 }
 
+/* WebKit multiplies the precise deltas of a touchpad by this (WebEventFactoryWPE.cpp) */
+#define TOUCHPAD_FACTOR 2.5
+
+/* A trackpad's travel, which the page moves by at once. No "stop" is sent: the system adds the momentum itself,
+ * and WebKit would add its own after one. */
+static void swipe(WPEView *view, const int32_t *value)
+{
+    deliver(view, wpe_event_scroll_new(view, WPE_INPUT_SOURCE_TOUCHPAD, event_time(), modifiers_of(value[3]),
+                                       -value[0] / TOUCHPAD_FACTOR, -value[1] / TOUCHPAD_FACTOR, TRUE, FALSE,
+                                       value[2] & 0xffff, (value[2] >> 16) & 0xffff));
+}
+
 static void pointer(WPEView *view, const int32_t *value)
 {
     int kind = value[0] & 0xff, button = (value[0] >> 8) & 0xff, clicks = (value[0] >> 16) & 0xff;
@@ -754,6 +766,9 @@ void lara_views_handle(const struct lara_header *h, const char *text)
         /* WPE counts up and left as positive; one notch is one discrete step */
         deliver(wpe, wpe_event_scroll_new(wpe, WPE_INPUT_SOURCE_MOUSE, event_time(), modifiers_of(v[3]), -v[0], -v[1],
                                           FALSE, FALSE, v[2] & 0xffff, (v[2] >> 16) & 0xffff));
+        break;
+    case LARA_SWIPE:
+        swipe(wpe, v);
         break;
     case LARA_KEY:
         /* a character, or one taken away */

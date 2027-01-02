@@ -101,6 +101,14 @@ impl Default for Tab {
     }
 }
 
+/// A trackpad sends about 125 events a second; those that are waiting together go to the page as one.
+struct Swipe {
+    view: u64,
+    at: (i32, i32),
+    pixels: i32,
+    modifiers: Modifiers,
+}
+
 pub struct App<W: Window> {
     window: W,
     engine: Engine,
@@ -162,6 +170,8 @@ pub struct App<W: Window> {
     dirty: bool,
     /// The part of the front page's picture that changed since it was last shown, while nothing else did.
     page_damage: Option<[i32; 4]>,
+    /// A trackpad's travel over the page that has not been sent yet.
+    swipe: Option<Swipe>,
     quit: bool,
 }
 
@@ -220,6 +230,7 @@ impl<W: Window> App<W> {
             more: more::More::default(),
             dirty: true,
             page_damage: None,
+            swipe: None,
             quit: false,
         })
     }
@@ -640,13 +651,19 @@ impl<W: Window> App<W> {
                 y,
                 dx,
                 dy,
+                pixels,
                 modifiers,
             } if self.menu.is_none() && !self.downloads.open => match self.layout.hit(x, y) {
                 Target::Page if self.cover() == PageCover::None => {
-                    self.send_wheel(x, y, (dx, dy), modifiers)?;
+                    if pixels != 0 {
+                        self.add_swipe(x, y, pixels, modifiers)?;
+                    } else {
+                        self.send_wheel(x, y, (dx, dy), modifiers)?;
+                    }
                 }
                 Target::Tab(_) | Target::CloseTab(_) | Target::NewTab => {
-                    self.select(|tabs| tabs.cycle((dx + dy) as isize))?;
+                    // One tab an event, however many steps it holds.
+                    self.select(|tabs| tabs.cycle((dx + dy).signum() as isize))?;
                 }
                 _ => {}
             },
@@ -740,6 +757,32 @@ impl<W: Window> App<W> {
         let page = self.layout.page;
         let at = (x - page.x).clamp(0, 0x7fff) | (y - page.y).clamp(0, 0x7fff) << 16;
         self.engine.scroll(view, [dx, dy, at, wire::modifiers(modifiers)])
+    }
+
+    /// Adds a trackpad's travel at a point of the window to what `send_swipe` sends.
+    fn add_swipe(&mut self, x: i32, y: i32, pixels: i32, modifiers: Modifiers) -> Result<(), Error> {
+        let Some(view) = self.view() else {
+            return Ok(());
+        };
+        if self.swipe.as_ref().is_some_and(|held| held.view != view || held.modifiers != modifiers) {
+            self.send_swipe()?;
+        }
+        let held = self.swipe.get_or_insert(Swipe { view, at: (x, y), pixels: 0, modifiers });
+        held.at = (x, y);
+        held.pixels = held.pixels.saturating_add(pixels);
+        Ok(())
+    }
+
+    fn send_swipe(&mut self) -> Result<(), Error> {
+        let Some(Swipe { view, at: (x, y), pixels, modifiers }) = self.swipe.take() else {
+            return Ok(());
+        };
+        if pixels == 0 {
+            return Ok(());
+        }
+        let page = self.layout.page;
+        let at = (x - page.x).clamp(0, 0x7fff) | (y - page.y).clamp(0, 0x7fff) << 16;
+        self.engine.swipe(view, [0, pixels, at, wire::modifiers(modifiers)])
     }
 
     fn pressed(&mut self, x: i32, y: i32, button: Button, modifiers: Modifiers) -> Result<(), Error> {

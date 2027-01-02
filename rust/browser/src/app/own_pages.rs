@@ -534,14 +534,15 @@ impl<W: Window> App<W> {
                 self.dirty = true;
                 Ok(true)
             }
-            Event::Wheel { x, y, dy, .. } if area.contains(x, y) => {
+            Event::Wheel { x, y, dy, pixels, .. } if area.contains(x, y) => {
                 let entries = self.entries(page);
                 let headings: Vec<bool> = entries.iter().map(|e| matches!(e, Entry::Heading(_))).collect();
                 let max = match page {
                     Own::Downloads => self.downloads_scroll_max(),
                     _ => library::scroll_max(area, &headings),
                 };
-                self.more.own.scroll = (self.more.own.scroll + dy * 2 * library::ROW_H).clamp(0, max);
+                let travel = if pixels != 0 { pixels } else { dy * 2 * library::ROW_H };
+                self.more.own.scroll = (self.more.own.scroll + travel).clamp(0, max);
                 self.dirty = true;
                 Ok(true)
             }

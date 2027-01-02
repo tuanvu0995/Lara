@@ -473,6 +473,11 @@ impl Engine {
         self.send(Command::Scroll, view, value, "")
     }
 
+    /// A trackpad's travel in pixels, at a point of the page.
+    pub fn swipe(&mut self, view: u64, value: [i32; 4]) -> Result<(), Error> {
+        self.send(Command::Swipe, view, value, "")
+    }
+
     pub fn key(&mut self, view: u64, value: [i32; 4]) -> Result<(), Error> {
         self.send(Command::Key, view, value, "")
     }

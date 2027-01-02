@@ -39,6 +39,7 @@ impl<W: Window> App<W> {
                 return Ok(());
             }
         }
+        self.send_swipe()?;
         for answer in self
             .diagnoser
             .as_mut()

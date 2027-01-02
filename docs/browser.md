@@ -56,6 +56,7 @@ neither side waits for the other.
 | `RESIZE`, `SHOW`, `FOCUS` | size of the page area; shown or hidden; keyboard focus |
 | `LOAD`, `GO`, `RELOAD`, `STOP` | navigation |
 | `POINTER`, `SCROLL`, `KEY` | input, in the page area's coordinates; keys as X keysyms |
+| `SWIPE` | a trackpad's travel in pixels: `lara` adds up the events that are waiting together, and the page moves by exactly that, with no animation of WebKit's and no momentum but the system's |
 | `EDIT`, `CLIPBOARD` | cut, copy, paste, select all; the clipboard's text, for the paste that follows |
 | `FRAME_DONE` | the last picture was taken over: the surface may be written again |
 | `SAVE`, `CANCEL`, `RETRY` | downloads |

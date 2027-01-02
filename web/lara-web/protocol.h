@@ -4,7 +4,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LARA_PROTOCOL 6
+#define LARA_PROTOCOL 7
 #define LARA_SOCKET_FD 3
 #define LARA_MESSAGE_MAX 65536
 #define LARA_OPENED_BASE 0x80000000u /* views that a page opens are numbered from here */
@@ -60,6 +60,7 @@ enum {
     LARA_CLEAR_SITE,  /* text: a host whose cookies and data are removed */
     LARA_LOGIN_FILL,  /* text: "origin\naccount\npassword", for the sign-in form last offered */
     LARA_LOGIN_CHECK, /* is a password field still shown? (answered with LARA_LOGIN_CHECKED) */
+    LARA_SWIPE,       /* a trackpad's travel in pixels right, down, x | y << 16, modifiers */
 };
 
 enum { LARA_PTR_DOWN, LARA_PTR_UP, LARA_PTR_MOVE, LARA_PTR_LEAVE };

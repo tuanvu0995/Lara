@@ -3,7 +3,7 @@
 
 use crate::event::{Key, Modifiers};
 
-pub const PROTOCOL: i32 = 6;
+pub const PROTOCOL: i32 = 7;
 /// The largest packet.
 pub const MESSAGE_MAX: usize = 65536;
 pub const HEADER: usize = 24;
@@ -65,6 +65,8 @@ pub enum Command {
     LoginFill,
     /// Asks whether a password field is still shown (`report::LOGIN_CHECKED`).
     LoginCheck,
+    /// A trackpad's travel, value = [pixels right, pixels down, x | y << 16, modifiers].
+    Swipe,
 }
 
 /// Numbers of what the engine sends.
