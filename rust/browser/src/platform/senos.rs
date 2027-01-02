@@ -167,7 +167,13 @@ struct RawEvent {
     y: i32,
     key: u32,
     ch: u32,
+    spare: u32,
+    /// When what caused it arrived (the monotonic clock, microseconds).
+    time_us: u64,
 }
+// The system writes events one after the other: with another size every event after the first of a batch is read
+// from the wrong place.
+const _: () = assert!(size_of::<RawEvent>() == 32);
 
 /// `struct c3_handoff_item`.
 #[repr(C)]
